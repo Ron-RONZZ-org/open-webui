@@ -26,20 +26,63 @@ function katexSource(node: Element): string | null {
 	return source && source.trim().length > 0 ? source : null;
 }
 
+export interface SelectedMath {
+	displayMode: boolean;
+	source: string;
+}
+
+/**
+ * The formulas the selection touches, in document order. The display mode must
+ * be read from the live DOM: when a selection starts or ends inside a display
+ * formula, `expandPartialMath` widens it to the formula and `cloneContents()`
+ * omits the surrounding `.katex-display` wrapper, so the clone alone reports
+ * every formula as inline.
+ */
+function collectSelectedMath(range: Range): SelectedMath[] {
+	const scope = elementFor(range.commonAncestorContainer);
+	if (!scope) {
+		return [];
+	}
+
+	const ancestor = scope.closest(KATEX_SELECTOR);
+	const candidates: Element[] = ancestor ? [ancestor] : [];
+	candidates.push(...Array.from(scope.querySelectorAll(KATEX_SELECTOR)));
+
+	return candidates
+		.filter((node) => range.intersectsNode(node))
+		.map((node) => ({
+			displayMode: node.closest(KATEX_DISPLAY_SELECTOR) !== null,
+			source: katexSource(node)
+		}))
+		.filter((entry): entry is SelectedMath => entry.source !== null);
+}
+
 /**
  * Replace each rendered KaTeX node in a cloned fragment with its TeX source so
  * the plain-text clipboard contains `$...$` / `$$...$$` instead of the two
- * rendered representations (MathML + HTML).
+ * rendered representations (MathML + HTML). `selected` carries the display mode
+ * captured from the live nodes, paired with the clones in document order.
  */
-export function replaceRenderedMathWithTex(root: ParentNode): void {
-	root.querySelectorAll(KATEX_SELECTOR).forEach((node) => {
-		const source = katexSource(node);
-		if (source === null) {
-			return;
-		}
-
-		const displayMode = node.closest(KATEX_DISPLAY_SELECTOR) !== null;
+export function replaceRenderedMathWithTex(root: ParentNode, selected: SelectedMath[] = []): void {
+	const nodes = Array.from(root.querySelectorAll(KATEX_SELECTOR));
+	const writeText = (node: Element, displayMode: boolean, source: string) => {
 		node.replaceWith(document.createTextNode(displayMode ? `$$${source}$$` : `$${source}$`));
+	};
+
+	if (nodes.length === selected.length) {
+		nodes.forEach((node, index) =>
+			writeText(node, selected[index].displayMode, selected[index].source)
+		);
+		return;
+	}
+
+	// The clone and the selection disagree (an unexpected partial clone): fall
+	// back to the clone's own ancestry rather than dropping the delimiters.
+	nodes.forEach((node) => {
+		const source = katexSource(node);
+		if (source !== null) {
+			writeText(node, node.closest(KATEX_DISPLAY_SELECTOR) !== null, source);
+		}
 	});
 }
 
@@ -132,12 +175,110 @@ function cleanPlainText(text: string): string {
 		.replace(/^\n+|\n+$/g, '');
 }
 
+const DISPLAY_BLOCK = /\$\$([\s\S]*?)\$\$/g;
+
+/** One gathered block: each equation keeps its own line breaks and gets a `\\`. */
+function gatheredBlock(contents: string[]): string {
+	const rows = contents.map((content) =>
+		content
+			.replace(/\s+$/, '')
+			.replace(/\\\\$/, '')
+			.trim()
+			.split('\n')
+			.map((line) => line.trimEnd())
+			.join('\n')
+	);
+	return `$$\n\\begin{gathered}\n${rows.join(' \\\\\n')}\n\\end{gathered}\n$$`;
+}
+
+/** Character ranges covered by ``` fences, so code samples are left alone. */
+function fencedRanges(text: string): Array<[number, number]> {
+	const ranges: Array<[number, number]> = [];
+	let offset = 0;
+	let fenceStart = -1;
+	for (const line of text.split('\n')) {
+		if (/^\s*```/.test(line)) {
+			if (fenceStart < 0) {
+				fenceStart = offset;
+			} else {
+				ranges.push([fenceStart, offset + line.length]);
+				fenceStart = -1;
+			}
+		}
+		offset += line.length + 1;
+	}
+	if (fenceStart >= 0) {
+		ranges.push([fenceStart, text.length]);
+	}
+	return ranges;
+}
+
+/**
+ * A reader never copies two display equations back to back: merge a run of
+ * `$$...$$` blocks separated only by whitespace into one gathered block, keeping
+ * each equation's own line breaks and joining them with `\\`. Code fences are
+ * skipped.
+ */
+export function normalizeCopiedMath(text: string): string {
+	const blocks: Array<{ start: number; end: number; content: string }> = [];
+	for (const match of text.matchAll(DISPLAY_BLOCK)) {
+		blocks.push({
+			start: match.index ?? 0,
+			end: (match.index ?? 0) + match[0].length,
+			content: match[1]
+		});
+	}
+	if (blocks.length < 2) {
+		return text;
+	}
+
+	const fenced = fencedRanges(text);
+	const isFenced = (position: number) =>
+		fenced.some(([start, end]) => position >= start && position < end);
+
+	let output = '';
+	let cursor = 0;
+	let index = 0;
+	while (index < blocks.length) {
+		const first = blocks[index];
+		if (isFenced(first.start)) {
+			output += text.slice(cursor, first.end);
+			cursor = first.end;
+			index += 1;
+			continue;
+		}
+
+		const run = [first];
+		let lastEnd = first.end;
+		while (
+			index + 1 < blocks.length &&
+			!isFenced(blocks[index + 1].start) &&
+			text.slice(lastEnd, blocks[index + 1].start).trim() === ''
+		) {
+			index += 1;
+			run.push(blocks[index]);
+			lastEnd = blocks[index].end;
+		}
+
+		if (run.length > 1) {
+			output +=
+				text.slice(cursor, first.start) + gatheredBlock(run.map((block) => block.content));
+		} else {
+			output += text.slice(cursor, lastEnd);
+		}
+		cursor = lastEnd;
+		index += 1;
+	}
+	return output + text.slice(cursor);
+}
+
 export function buildSelectionCopyPayload(selection: Selection): SelectionCopyPayload | null {
 	if (selection.isCollapsed || selection.rangeCount === 0) {
 		return null;
 	}
 
 	const range = expandPartialMath(selection.getRangeAt(0));
+	const selectedMath = collectSelectedMath(range);
 	const source = document.createElement('div');
 	source.appendChild(range.cloneContents());
 	applyTableCopyStyles(source);
@@ -146,15 +287,15 @@ export function buildSelectionCopyPayload(selection: Selection): SelectionCopyPa
 	removeRenderedMathHtml(rich);
 
 	let text: string;
-	if (rangeHasMath(selection)) {
-		replaceRenderedMathWithTex(source);
+	if (selectedMath.length > 0) {
+		replaceRenderedMathWithTex(source, selectedMath);
 		text = innerTextOf(source);
 	} else {
 		// Preserve the pre-existing behaviour for selections without math.
 		text = selection.toString();
 	}
 
-	return { text: cleanPlainText(text), html: rich.innerHTML };
+	return { text: normalizeCopiedMath(cleanPlainText(text)), html: rich.innerHTML };
 }
 
 /**

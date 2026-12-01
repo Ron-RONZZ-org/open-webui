@@ -34,7 +34,9 @@
 	});
 
 	const copy = async () => {
-		if (await copyToClipboard(content)) {
+		// Keep the delimiters: a bare TeX string pasted back loses its math context.
+		const delimited = displayMode ? `$$${content}$$` : `$${content}$`;
+		if (await copyToClipboard(delimited)) {
 			toast.success($i18n.t('Copied to clipboard'));
 		}
 	};
