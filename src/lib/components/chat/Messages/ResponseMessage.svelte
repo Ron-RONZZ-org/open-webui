@@ -42,7 +42,8 @@
 	import {
 		buildSelectionCopyPayload,
 		isEditableSelection,
-		isEditableTarget
+		isEditableTarget,
+		normalizeCopiedMath
 	} from '$lib/utils/clipboard';
 	import { resolveLocalizedModelName } from '$lib/utils/localizedContent';
 	import equal from 'fast-deep-equal';
@@ -220,7 +221,7 @@
 	let showRateComment = false;
 
 	const copyToClipboard = async (text) => {
-		text = removeAllDetails(text);
+		text = normalizeCopiedMath(removeAllDetails(text));
 
 		if (($config?.ui?.response_watermark ?? '').trim() !== '') {
 			text = `${text}\n\n${$config?.ui?.response_watermark}`;
