@@ -2920,6 +2920,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     )
 
     tool_ids = form_data.pop('tool_ids', None)
+    if tool_ids is None:
+        # A custom model's tools are part of the model, not a hidden builtin.
+        # An explicit [] from an API caller still opts out.
+        tool_ids = (model.get('info', {}) or {}).get('meta', {}).get('toolIds') or None
     terminal_id = form_data.pop('terminal_id', None)
     if not ENABLE_TOOL_SERVERS:
         if terminal_id or metadata.get('tool_servers'):
