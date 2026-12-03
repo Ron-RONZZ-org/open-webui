@@ -20,6 +20,7 @@
 #   H. visible role subagents: delegate_task(agent, mode), contact_parent,
 #      signal_completion_to_parent, the quota approval, and the ask_user
 #      conditional free-text extension.
+#   I. a request-context native tool loop for stateless REST API calls.
 #
 # D and E live in the Svelte frontend, so the image builds the frontend from
 # this source tree as well as overlaying the patched backend modules.
@@ -46,6 +47,9 @@ FROM ghcr.io/open-webui/open-webui:v0.12.0
 # changes; without this copy the backend contract would have no client support.
 COPY --from=frontend /app/build /app/build
 
+COPY backend/open_webui/main.py /app/backend/open_webui/main.py
+COPY backend/open_webui/utils/rest_tool_loop.py /app/backend/open_webui/utils/rest_tool_loop.py
+COPY backend/open_webui/utils/rest_tool_helpers.py /app/backend/open_webui/utils/rest_tool_helpers.py
 COPY backend/open_webui/utils/files.py /app/backend/open_webui/utils/files.py
 COPY backend/open_webui/utils/code_interpreter.py /app/backend/open_webui/utils/code_interpreter.py
 COPY backend/open_webui/utils/kernel_pool.py /app/backend/open_webui/utils/kernel_pool.py
@@ -64,6 +68,9 @@ COPY backend/open_webui/tools/builtin.py /app/backend/open_webui/tools/builtin.p
 # Drop bytecode cached in the base image for the replaced modules, so Python
 # recompiles them instead of importing a stale .pyc that predates the patch.
 RUN rm -f \
+      /app/backend/open_webui/__pycache__/main.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/rest_tool_loop.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/rest_tool_helpers.*.pyc \
       /app/backend/open_webui/utils/__pycache__/files.*.pyc \
       /app/backend/open_webui/utils/__pycache__/code_interpreter.*.pyc \
       /app/backend/open_webui/utils/__pycache__/kernel_pool.*.pyc \
