@@ -264,6 +264,7 @@ from open_webui.utils.models import (
     get_filtered_models,
 )
 from open_webui.utils.payload import apply_model_controls
+from open_webui.utils.rest_tool_loop import run_rest_tool_loop
 from open_webui.utils.oauth import (
     OAuthClientInformationFull,
     OAuthClientManager,
@@ -1145,6 +1146,23 @@ async def chat_completion(
     if not request.app.state.MODELS:
         await get_all_models(request, user=user)
 
+    # Stateless API options.  They are stripped before the provider call so the
+    # upstream never sees OWUI-specific fields.
+    tool_loop = form_data.pop('tool_loop', 'server')
+    if tool_loop not in ('server', 'client'):
+        tool_loop = 'server'
+    tool_trace = form_data.pop('tool_trace', 'none')
+    if tool_trace not in ('none', 'summary', 'full'):
+        tool_trace = 'none'
+    try:
+        tool_trace_max_bytes = int(form_data.pop('tool_trace_max_bytes', 4096))
+    except (TypeError, ValueError):
+        tool_trace_max_bytes = 4096
+    try:
+        tool_trace_max_total_bytes = int(form_data.pop('tool_trace_max_total_bytes', 65536))
+    except (TypeError, ValueError):
+        tool_trace_max_total_bytes = 65536
+
     model_id = form_data.get('model', None)
     model_item = form_data.pop('model_item', {})
     tasks = form_data.pop('background_tasks', None)
@@ -1341,6 +1359,10 @@ async def chat_completion(
             },
             'model': model,
             'direct': model_item.get('direct', False),
+            'tool_loop': tool_loop,
+            'tool_trace': tool_trace,
+            'tool_trace_max_bytes': tool_trace_max_bytes,
+            'tool_trace_max_total_bytes': tool_trace_max_total_bytes,
             'params': {
                 'stream_delta_chunk_size': stream_delta_chunk_size,
                 'reasoning_tags': reasoning_tags,
@@ -1661,7 +1683,11 @@ async def chat_completion(
                 if paused:
                     return {'status': True, 'chat_id': metadata.get('chat_id'), 'paused': True}
 
-                response = await chat_completion_handler(request, form_data, user)
+                is_stateless = not metadata.get('session_id') and not metadata.get('chat_id')
+                if is_stateless and metadata.get('tool_loop') != 'client' and metadata.get('tools'):
+                    response = await run_rest_tool_loop(request, form_data, user, metadata, model, events)
+                else:
+                    response = await chat_completion_handler(request, form_data, user)
 
                 if isinstance(response, Response) and response.status_code >= 400:
                     error_detail = get_response_error_detail(response)
