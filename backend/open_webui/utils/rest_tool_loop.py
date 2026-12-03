@@ -21,6 +21,8 @@ import logging
 import time
 from uuid import uuid4
 
+from starlette.responses import StreamingResponse
+
 from open_webui.env import CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
 from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.files import get_file_url_from_base64
@@ -112,6 +114,67 @@ def _ensure_call_ids(calls: list[dict]) -> list[dict]:
     return calls
 
 
+def _content_text(message: dict) -> str:
+    content = message.get('content')
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get('type') in ('text', 'output_text'):
+                parts.append(part.get('text', ''))
+        return ''.join(parts)
+    return '' if content is None else str(content)
+
+
+def _synthesized_stream(response: dict):
+    """Emit a final non-streaming answer as Chat Completions SSE.
+
+    Tool turns must be non-streaming so their calls can be inspected.  Rather
+    than pay for a second LLM call just to stream the answer we already have,
+    wrap that answer in the public Chat Completions event shape.
+    """
+    choices = response.get('choices') or []
+    message = (choices[0].get('message') or {}) if choices else {}
+    content = _content_text(message)
+    finish_reason = (choices[0].get('finish_reason') if choices else None) or 'stop'
+    created = int(time.time())
+    chunk_id = response.get('id') or f'chatcmpl-{uuid4().hex}'
+    model = response.get('model', '')
+
+    def chunk(delta: dict, finish: str | None = None, **extra) -> str:
+        return (
+            'data: '
+            + JSONCodec.dumps(
+                {
+                    'id': chunk_id,
+                    'object': 'chat.completion.chunk',
+                    'created': created,
+                    'model': model,
+                    'choices': [
+                        {
+                            'index': 0,
+                            'delta': delta,
+                            'finish_reason': finish,
+                        }
+                    ],
+                    **extra,
+                },
+                ensure_ascii=False,
+            )
+            + '\n\n'
+        )
+
+    async def events():
+        yield chunk({'role': 'assistant'})
+        if content:
+            yield chunk({'content': content})
+        yield chunk({}, finish_reason, **({'usage': response['usage']} if response.get('usage') else {}))
+        yield 'data: [DONE]\n\n'
+
+    return StreamingResponse(events(), media_type='text/event-stream')
+
+
 def _assistant_message(message: dict, calls: list[dict]) -> dict:
     assistant = {
         'role': 'assistant',
@@ -189,10 +252,9 @@ async def run_rest_tool_loop(
 
         message, calls = _message_and_calls(response)
         if not calls:
-            if not original_stream:
-                # The response already holds the final answer; do not call the
-                # provider a second time for a non-streaming request.
-                final_response = response
+            # The response already holds the final answer; do not call the
+            # provider again just to stream or return it.
+            final_response = response
             break
 
         if executed_calls >= max_iterations:
@@ -366,6 +428,6 @@ async def run_rest_tool_loop(
     if not original_stream:
         return final_response
 
-    form_data.pop('tools', None)
-    form_data['stream'] = True
-    return await generate_chat_completion(request, form_data, user)
+    if not isinstance(final_response, dict):
+        return final_response
+    return _synthesized_stream(final_response)
