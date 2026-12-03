@@ -74,7 +74,7 @@ jobs:
       tests-repository: Ron-RONZZ-org/open-webui-tests
       tests-ref: main
       fast: true
-      suite: unit/security/test_unsupported_tool_result_image_formats.py integration/images
+      suite: unit/security/test_unsupported_tool_result_image_formats.py integration/images integration/chat/test_api_tool_loop.py
 
   image:
     name: Derived image (arm64) + smoke
