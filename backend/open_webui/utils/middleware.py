@@ -149,6 +149,7 @@ from open_webui.utils.task import (
 )
 from open_webui.utils.tool_approval import complete_tool_call, pending_tool_calls
 from open_webui.utils.tool_filter import apply_tool_filter
+from open_webui.utils.tool_names import suggest_tool_names
 from open_webui.utils.tool_search import apply_tool_search
 from open_webui.utils.tools import (
     connect_mcp_server,
@@ -3623,6 +3624,20 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call):
 
     tool = metadata.get('tools', {}).get(name)
     if not tool:
+        # A model sometimes calls the bare server name instead of the
+        # registered `<connection>_<tool>` key, or makes a typo. Offer the
+        # closest key so it can retry correctly instead of reporting the
+        # capability as disabled.
+        suggestions = suggest_tool_names(name, metadata.get('tools') or {})
+        if suggestions:
+            quoted = ', '.join(f'"{suggestion}"' for suggestion in suggestions)
+            return (
+                params,
+                f'Error: Tool "{name}" not found. Did you mean {quoted}? Call it by that exact name; the connection prefix is part of it.',
+                None,
+                None,
+                False,
+            )
         # A builtin tool such as execute_code is offered per request from the
         # client's feature flags, so it can be absent while an earlier turn in
         # the same conversation used it. Name the likely cause and stop the
