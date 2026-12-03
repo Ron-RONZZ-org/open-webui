@@ -21,6 +21,8 @@
 #      signal_completion_to_parent, the quota approval, and the ask_user
 #      conditional free-text extension.
 #   I. a request-context native tool loop for stateless REST API calls.
+#   J. a called tool name that is not registered gets a "did you mean" list of
+#      the closest registered names, so a bare MCP name is correctable.
 #
 # D and E live in the Svelte frontend, so the image builds the frontend from
 # this source tree as well as overlaying the patched backend modules.
@@ -55,6 +57,7 @@ COPY backend/open_webui/utils/code_interpreter.py /app/backend/open_webui/utils/
 COPY backend/open_webui/utils/kernel_pool.py /app/backend/open_webui/utils/kernel_pool.py
 COPY backend/open_webui/utils/interpreter_attachments.py /app/backend/open_webui/utils/interpreter_attachments.py
 COPY backend/open_webui/utils/tool_filter.py /app/backend/open_webui/utils/tool_filter.py
+COPY backend/open_webui/utils/tool_names.py /app/backend/open_webui/utils/tool_names.py
 COPY backend/open_webui/utils/file_tools.py /app/backend/open_webui/utils/file_tools.py
 COPY backend/open_webui/utils/tools.py /app/backend/open_webui/utils/tools.py
 COPY backend/open_webui/utils/middleware.py /app/backend/open_webui/utils/middleware.py
@@ -75,6 +78,7 @@ RUN rm -f \
       /app/backend/open_webui/utils/__pycache__/code_interpreter.*.pyc \
       /app/backend/open_webui/utils/__pycache__/kernel_pool.*.pyc \
       /app/backend/open_webui/utils/__pycache__/interpreter_attachments.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/tool_names.*.pyc \
       /app/backend/open_webui/utils/__pycache__/file_tools.*.pyc \
       /app/backend/open_webui/utils/__pycache__/tools.*.pyc \
       /app/backend/open_webui/utils/__pycache__/middleware.*.pyc \
