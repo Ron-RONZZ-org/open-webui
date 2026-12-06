@@ -43,7 +43,7 @@ ENV NODE_OPTIONS=--max-old-space-size=8192
 RUN npm run build
 
 ######## Runtime ########
-FROM ghcr.io/open-webui/open-webui:v0.12.0
+FROM ghcr.io/open-webui/open-webui:v0.12.5
 
 # The staged-files UI and the files_to_save -> saved_files bridge are frontend
 # changes; without this copy the backend contract would have no client support.
