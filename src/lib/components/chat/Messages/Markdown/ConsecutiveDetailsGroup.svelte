@@ -13,6 +13,8 @@
 	import CheckCircle from '$lib/components/icons/CheckCircle.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import FullHeightIframe from '$lib/components/common/FullHeightIframe.svelte';
+	import Image from '$lib/components/common/Image.svelte';
+	import { extractImageUrls } from '$lib/components/chat/Messages/structuredOutput';
 
 	import { settings } from '$lib/stores';
 
@@ -31,6 +33,7 @@
 			duration?: string;
 			embeds?: string;
 			arguments?: string;
+			files?: string;
 		};
 	}> = [];
 
@@ -146,6 +149,14 @@
 		}
 		return result;
 	})();
+
+	// Images are attached to the tool results, but the group's content is only
+	// rendered when expanded. Keep the illustration visible while collapsed.
+	$: toolImages = tokens.flatMap((token) =>
+		token?.attributes?.type === 'tool_calls'
+			? extractImageUrls(parseJSONString(decode(token.attributes?.files ?? '')))
+			: []
+	);
 
 	$: summaryText = (() => {
 		const parts = [];
@@ -307,6 +318,14 @@
 			<div class="mb-1">
 				<slot name="content" />
 			</div>
+		</div>
+	{/if}
+
+	{#if !open && toolImages.length > 0}
+		<div class="my-1.5 flex flex-wrap gap-2">
+			{#each toolImages as src, idx}
+				<Image id={`${id}-image-${idx}`} {src} alt={$i18n.t('Tool image')} />
+			{/each}
 		</div>
 	{/if}
 

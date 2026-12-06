@@ -125,6 +125,37 @@ function stringifyAttribute(value: unknown): string {
 	}
 }
 
+// Tool results carry their images as `{ type: 'image', url, content_type }`
+// objects or as bare `data:image/…` strings. The grouped tool-call view is
+// collapsed by default, so the message renders these images outside it.
+export function extractImageUrls(files: unknown): string[] {
+	if (!Array.isArray(files)) {
+		return [];
+	}
+
+	const urls: string[] = [];
+	for (const file of files) {
+		if (typeof file === 'string') {
+			if (file.startsWith('data:image/')) {
+				urls.push(file);
+			}
+			continue;
+		}
+		if (!file || typeof file !== 'object') {
+			continue;
+		}
+
+		const record = file as Record<string, unknown>;
+		const url = typeof record.url === 'string' ? record.url : '';
+		const isImage =
+			record.type === 'image' || String(record.content_type ?? '').startsWith('image/');
+		if (isImage && url) {
+			urls.push(url);
+		}
+	}
+	return urls;
+}
+
 function isDoneStatus(status?: string): boolean {
 	return status === 'completed' || status === 'failed' || status === 'incomplete';
 }

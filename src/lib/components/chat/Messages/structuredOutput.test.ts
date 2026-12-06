@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decode } from 'html-entities';
-import { buildOutputDisplayItems, type OutputItem } from './structuredOutput';
+import { buildOutputDisplayItems, extractImageUrls, type OutputItem } from './structuredOutput';
 
 const executeCodeOutput = (result: Record<string, unknown>): OutputItem[] => [
 	{
@@ -81,5 +81,27 @@ describe('buildOutputDisplayItems', () => {
 		expect(item.token.text).not.toContain('files_note');
 		expect(item.token.text).not.toContain('do not re-encode');
 		expect(item.token.text).toContain('"files"');
+	});
+});
+
+describe('extractImageUrls', () => {
+	it('keeps stored and inline images and drops other files', () => {
+		const files = [
+			{ type: 'image', url: '/api/v1/files/a/content', content_type: 'image/png' },
+			{ type: 'file', url: '/api/v1/files/b/content', content_type: 'application/pdf' },
+			{ path: '/app/backend/data/uploads/c.png', content_type: 'image/png' },
+			'data:image/svg+xml;base64,PHN2Zy8+',
+			'not-an-image'
+		];
+
+		expect(extractImageUrls(files)).toEqual([
+			'/api/v1/files/a/content',
+			'data:image/svg+xml;base64,PHN2Zy8+'
+		]);
+	});
+
+	it('ignores a missing or non-array result', () => {
+		expect(extractImageUrls(null)).toEqual([]);
+		expect(extractImageUrls({})).toEqual([]);
 	});
 });
