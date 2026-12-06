@@ -730,9 +730,7 @@ async def get_builtin_tools(
             chat_has_files=has_chat_files,
             user_can_upload=await has_user_chat_permission('file_upload'),
         ):
-            builtin_functions.extend(
-                [list_chat_files, query_chat_files, grep_chat_files, view_file, display_file]
-            )
+            builtin_functions.extend([list_chat_files, query_chat_files, grep_chat_files, view_file, display_file])
 
     # Knowledge base tools - conditional injection based on model knowledge
     # If model has attached knowledge (any type), only provide query_knowledge_files
