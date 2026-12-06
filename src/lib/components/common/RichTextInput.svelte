@@ -132,13 +132,14 @@
 		replacement: (content) => `<u>${content}</u>`
 	});
 
-	import { onMount, onDestroy, tick, getContext } from 'svelte';
+	import { onMount, onDestroy, tick, getContext, getAllContexts } from 'svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	const i18n = getContext<typeof import('$lib/i18n').default>('i18n');
+	const componentContext = getAllContexts();
 	const eventDispatch = createEventDispatcher();
 
-	import { Fragment, DOMParser } from 'prosemirror-model';
+	import { Fragment, DOMParser, Slice, type Node, type Schema } from 'prosemirror-model';
 	import { EditorState, Plugin, PluginKey, TextSelection, Selection } from 'prosemirror-state';
 	import { Decoration, DecorationSet } from 'prosemirror-view';
 	import { Editor, Extension, markInputRule, mergeAttributes } from '@tiptap/core';
@@ -150,13 +151,40 @@
 	// Bubble and Floating menus are currently fixed to v2 due to styling issues in v3
 	// TODO: Update to v3 when styling issues are resolved
 	import BubbleMenu from '@tiptap/extension-bubble-menu';
-	import FloatingMenu from '@tiptap/extension-floating-menu';
+	import FloatingMenu, { FloatingMenuView } from '@tiptap/extension-floating-menu';
+
+	class MountedFloatingMenuView extends FloatingMenuView {
+		updatePosition() {
+			// Tiptap leaves a pending resize timer alive after destroying a menu.
+			// Switching note tabs can destroy its view before that timer runs.
+			if (this.editor.isDestroyed || this.view.isDestroyed) return;
+			super.updatePosition();
+		}
+	}
+
+	const MountedFloatingMenu = FloatingMenu.extend({
+		addProseMirrorPlugins() {
+			const element = this.options.element;
+			if (!element) return [];
+			return [
+				new Plugin({
+					key:
+						typeof this.options.pluginKey === 'string'
+							? new PluginKey(this.options.pluginKey)
+							: this.options.pluginKey,
+					view: (view) =>
+						new MountedFloatingMenuView({ ...this.options, element, editor: this.editor, view })
+				})
+			];
+		}
+	});
 
 	import { TableKit } from '@tiptap/extension-table';
 	import { ListKit } from '@tiptap/extension-list';
 	import { Placeholder, CharacterCount } from '@tiptap/extensions';
 
 	import Image from './RichTextInput/Image/index.js';
+	import FileAttachment from './RichTextInput/FileAttachment';
 	// import TiptapImage from '@tiptap/extension-image';
 
 	import FileHandler from '@tiptap/extension-file-handler';
@@ -218,6 +246,7 @@
 	);
 
 	export let editor: Editor | null = null;
+	$: eventDispatch('editor', editor);
 
 	export let socket = null;
 	export let user = null;
@@ -246,6 +275,7 @@
 	export let link = false;
 	export let image = false;
 	export let fileHandler = false;
+	export let attachments = false;
 	export let suggestions = null;
 
 	export let onFileDrop = (currentEditor, files, pos) => {
@@ -301,6 +331,27 @@
 		const ch = node.attrs.mentionSuggestionChar ?? suggestion?.char ?? '@';
 		const char = ch === '/' ? '$' : ch;
 		return `${char}${label}`;
+	};
+
+	// Plain-text mode still preserves mention identities from the clipboard's HTML.
+	const plainMentionPaste = (slice: Slice, schema: Schema): Fragment | null => {
+		const nodes: Node[] = [];
+		let hasMention = false;
+		let firstBlock = true;
+		slice.content.descendants((node) => {
+			if (node.isTextblock) {
+				if (!firstBlock) nodes.push(schema.nodes.hardBreak.create());
+				firstBlock = false;
+			}
+			if (node.type.name === 'mention') {
+				hasMention = true;
+				nodes.push(node.mark([]));
+				return false;
+			}
+			if (node.isText) nodes.push(schema.text(node.text!));
+			else if (node.type.name === 'hardBreak') nodes.push(node.mark([]));
+		});
+		return hasMention ? Fragment.fromArray(nodes) : null;
 	};
 
 	export let onSelectionUpdate = (e) => {};
@@ -372,6 +423,18 @@
 	$: serializeContent(richText);
 
 	let provider: SocketIOCollaborationProvider | null = null;
+	export let cursorTarget = null;
+	$: if (cursorTarget && editor) {
+		const target = cursorTarget;
+		cursorTarget = null;
+		if (provider) provider.revealCursor(target);
+		else
+			editor.commands.focus(Math.min(target.cursor_position ?? 0, editor.state.doc.content.size));
+	}
+	export const flush = async () => {
+		await tick();
+		await provider?.flush();
+	};
 
 	let floatingMenuElement: Element | null = null;
 	let bubbleMenuElement: Element | null = null;
@@ -390,7 +453,7 @@
 		});
 	}
 
-	$: if (value === null && html !== null && editor) {
+	$: if (value === null && html !== null && editor && !provider) {
 		editor.commands.setContent(html);
 	}
 
@@ -557,7 +620,10 @@
 							const display = (label || slashSkillLabel)?.length
 								? label || slashSkillLabel
 								: mentionId;
-							return `<span class="mention" data-type="mention" data-id="${mentionId}" data-label="${display}" data-mention-suggestion-char="${mentionChar}">${mentionChar}${display}</span>`;
+							const dataId = (label || slashSkillLabel)?.length
+								? `${mentionId}|${display}`
+								: mentionId;
+							return `<span class="mention" data-type="mention" data-id="${dataId}" data-label="${display}" data-mention-suggestion-char="${mentionChar}">${mentionChar}${display}</span>`;
 						}
 					);
 					return `<p>${withMentions}</p>`;
@@ -780,6 +846,23 @@
 		}
 	});
 
+	onMount(() => {
+		// Read-only viewers join for presence without starting the editing provider.
+		if (!collaboration || editable || !documentId || !socket || !user) return;
+		const presenceSocket = socket;
+		const presenceDocumentId = documentId;
+		const join = () =>
+			presenceSocket.emit('ydoc:document:join', { document_id: presenceDocumentId });
+		presenceSocket.on('connect', join);
+		if (presenceSocket.connected) join();
+		return () => {
+			presenceSocket.off('connect', join);
+			if (presenceSocket.connected) {
+				presenceSocket.emit('ydoc:document:leave', { document_id: presenceDocumentId });
+			}
+		};
+	});
+
 	onMount(async () => {
 		content = value;
 
@@ -888,7 +971,8 @@
 					: []),
 
 				CharacterCount.configure({}),
-				...(image ? [Image] : []),
+				...(image ? [Image.configure({ allowBase64: attachments })] : []),
+				...(attachments ? [FileAttachment.configure({ context: componentContext })] : []),
 				...(fileHandler
 					? [
 							FileHandler.configure({
@@ -934,7 +1018,7 @@
 									return view.hasFocus() && from !== to;
 								}
 							}),
-							FloatingMenu.configure({
+							MountedFloatingMenu.configure({
 								element: floatingMenuElement,
 								appendTo: () => document.body,
 								options: {
@@ -967,6 +1051,7 @@
 				...(collaboration && provider ? [provider.getEditorExtension()] : [])
 			],
 			content: provider ? undefined : content,
+			editable,
 			autofocus: messageInput && !$showCallOverlay,
 			onTransaction: ({ transaction }) => {
 				if (!editor) return;
@@ -992,6 +1077,7 @@
 					json: jsonValue,
 					md: mdValue
 				});
+				if (transaction.getMeta('paste')) eventDispatch('pasted');
 
 				if (json) {
 					value = jsonValue;
@@ -1015,7 +1101,30 @@
 			editorProps: {
 				// the tiptap placeholder never becomes the field's accessible name;
 				// function form so a placeholder change is picked up after mount
-				attributes: () => ({ id, 'aria-label': _placeholder }),
+				attributes: () => ({
+					id,
+					role: 'textbox',
+					'aria-multiline': 'true',
+					'aria-label': _placeholder
+				}),
+				transformPasted: (slice) => {
+					const stripMentionLinks = (fragment: Fragment): Fragment => {
+						const nodes: Node[] = [];
+						fragment.forEach((node) => {
+							nodes.push(
+								node.type.name === 'mention'
+									? node.mark(
+											node.marks.filter((mark) => !['link', 'underline'].includes(mark.type.name))
+										)
+									: node.isLeaf
+										? node
+										: node.copy(stripMentionLinks(node.content))
+							);
+						});
+						return Fragment.fromArray(nodes);
+					};
+					return new Slice(stripMentionLinks(slice.content), slice.openStart, slice.openEnd);
+				},
 				handleDrop: (view, event) => {
 					// Intercept sidebar chat item drops to prevent ProseMirror
 					// from inserting the raw JSON as text. The actual handling
@@ -1034,10 +1143,10 @@
 					}
 					return false;
 				},
-				handlePaste: (view, event) => {
+				handlePaste: (view, event, slice) => {
 					// Paste literal text when automatic formatting is disabled.
 					if (!richText || !autoFormat) {
-						// swallow HTML completely
+						// Discard formatting while retaining explicit mention identities.
 						event.preventDefault();
 						const { state, dispatch } = view;
 
@@ -1048,6 +1157,17 @@
 
 						if (state.selection.$from.parent.type.spec.code) {
 							dispatch(state.tr.insertText(plainText).scrollIntoView());
+							return true;
+						}
+
+						const mentions = plainMentionPaste(slice, state.schema);
+						if (mentions) {
+							dispatch(
+								state.tr
+									.replaceWith(state.selection.from, state.selection.to, mentions)
+									.setMeta('paste', true)
+									.scrollIntoView()
+							);
 							return true;
 						}
 
@@ -1067,6 +1187,7 @@
 						dispatch(
 							state.tr
 								.replaceWith(state.selection.from, state.selection.to, fragment)
+								.setMeta('paste', true)
 								.scrollIntoView()
 						);
 
@@ -1252,7 +1373,7 @@
 									});
 
 									const fragment = Fragment.fromArray(nodes);
-									const tr = state.tr.replaceWith(from, to, fragment);
+									const tr = state.tr.replaceWith(from, to, fragment).setMeta('paste', true);
 									dispatch(tr.scrollIntoView());
 									event.preventDefault();
 									return true;
@@ -1343,6 +1464,7 @@
 
 		if (editor) {
 			editor.destroy();
+			editor = null;
 		}
 	});
 

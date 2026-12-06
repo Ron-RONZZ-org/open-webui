@@ -303,7 +303,18 @@ async def run_rest_tool_loop(
         for call in calls:
             started = time.monotonic()
             name = call.get('function', {}).get('name', '')
-            params, result, tool, tool_type, direct_tool = await execute_tool_call(form_data, metadata, None, call)
+            # Since 0.12.5 execute_tool_call takes the flattened item shape
+            # (name/arguments/call_id), while the provider's tool call keeps the
+            # OpenAI function.name. Keep the original for the trace and history.
+            execution_call = {
+                **call,
+                'name': name,
+                'arguments': call.get('function', {}).get('arguments', '{}'),
+                'call_id': call.get('id', ''),
+            }
+            params, result, tool, tool_type, direct_tool = await execute_tool_call(
+                form_data, metadata, None, execution_call
+            )
 
             if result is None and tool is None:
                 result = (
