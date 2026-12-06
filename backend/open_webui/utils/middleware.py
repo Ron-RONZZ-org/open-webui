@@ -3825,8 +3825,10 @@ async def resume_tool_calls(request, form_data, user, model, metadata, message) 
             display_files = []
             for file_item in files:
                 if file_item.get('type') == 'image' and file_item.get('url', '').startswith('data:'):
+                    # Judge the original data URI, before the stored URL takes its place.
+                    model_viewable = is_model_viewable_image(file_item)
                     image_url = await store_tool_result_image(request, file_item['url'], metadata, user)
-                    if is_model_viewable_image(file_item):
+                    if model_viewable:
                         output_parts.append({'type': 'input_image', 'image_url': image_url})
                     else:
                         display_files.append({**file_item, 'url': image_url})
@@ -6359,8 +6361,10 @@ async def streaming_chat_response_handler(response, ctx):
                         for file_item in result.get('files', []):
                             if file_item.get('type') == 'image' and file_item.get('url', '').startswith('data:'):
                                 # LLM-only: add as input_image part, not frontend display output.
+                                # Judge the original data URI, before the stored URL takes its place.
+                                model_viewable = is_model_viewable_image(file_item)
                                 image_url = await store_tool_result_image(request, file_item['url'], metadata, user)
-                                if is_model_viewable_image(file_item):
+                                if model_viewable:
                                     output_parts.append({'type': 'input_image', 'image_url': image_url})
                                 else:
                                     display_files.append({**file_item, 'url': image_url})

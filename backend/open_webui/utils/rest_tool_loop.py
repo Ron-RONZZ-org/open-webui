@@ -25,7 +25,7 @@ from starlette.responses import StreamingResponse
 
 from open_webui.env import CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
 from open_webui.utils.chat import generate_chat_completion
-from open_webui.utils.files import get_file_url_from_base64
+from open_webui.utils.files import get_file_url_from_base64, get_image_base64_from_url
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.rest_tool_helpers import (
     MAX_SOURCES,
@@ -207,6 +207,26 @@ async def _store_image_url(
     return (stored or None), stored is None
 
 
+async def _provider_image_url(url: str, user) -> str | None:
+    """Return the image URL a model provider accepts.
+
+    OpenAI-compatible providers take a ``data:`` URI or an absolute http(s) URL.
+    A stored upload (``/api/v1/files/<id>/content``) or a bare file id is
+    resolved to a data URI; an unresolvable image stays display-only.
+    """
+    if not isinstance(url, str) or not url:
+        return None
+    if url.startswith('data:image/') or url.startswith(('http://', 'https://')):
+        return url
+
+    base64_url = await get_image_base64_from_url(url, user=user)
+    if base64_url:
+        return base64_url
+
+    log.warning('Tool image is not provider-compatible; keeping it display-only: %s', url)
+    return None
+
+
 async def run_rest_tool_loop(
     request,
     form_data: dict,
@@ -325,6 +345,9 @@ async def run_rest_tool_loop(
             for file_item in tool_result_files:
                 file_item = dict(file_item)
                 original_url = file_item.get('url')
+                # Decide viewability from the original (data-URI) URL: the
+                # stored URL below is for the files manifest / display only.
+                model_image = vision_enabled and file_item.get('type') == 'image' and is_model_viewable_image(file_item)
                 model_image_url = None
                 if isinstance(original_url, str) and original_url.startswith('data:'):
                     stored, inline_only = await _store_image_url(request, original_url, metadata, user)
@@ -335,17 +358,12 @@ async def run_rest_tool_loop(
                         if inline_only:
                             file_item['inline'] = True
 
-                    if vision_enabled and file_item.get('type') == 'image' and is_model_viewable_image(file_item):
-                        # Keep the inline bytes for the model even when storage
-                        # could not turn them into a URL.
-                        model_image_url = stored or original_url
-                elif (
-                    vision_enabled
-                    and file_item.get('type') == 'image'
-                    and original_url
-                    and is_model_viewable_image(file_item)
-                ):
-                    model_image_url = original_url
+                    if model_image:
+                        # The provider needs the inline bytes; a stored URL is
+                        # a relative path it rejects.
+                        model_image_url = original_url
+                elif model_image and original_url:
+                    model_image_url = await _provider_image_url(original_url, user)
 
                 if model_image_url:
                     image_urls.append(model_image_url)
