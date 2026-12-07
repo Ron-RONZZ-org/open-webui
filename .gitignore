@@ -311,3 +311,6 @@ cypress/videos
 cypress/screenshots
 .vscode/settings.json
 .cptr
+
+# Local ronzz tooling output (fetched chats are private)
+tools/ronzz/chats/
