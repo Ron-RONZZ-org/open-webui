@@ -11,7 +11,64 @@ export type ChatNavigatorOptions = {
 	maxPreviewLength?: number;
 };
 
+export type ChatNavigatorPreviewSegment =
+	| { type: 'text'; value: string }
+	| { type: 'math'; value: string; display: boolean };
+
 const DEFAULT_MAX_PREVIEW_LENGTH = 120;
+
+// Inline and display delimiters used by the Markdown/Katex extension. The
+// single-dollar form refuses a leading/trailing space so prose like
+// "$5 and $10" is not mistaken for math.
+const PREVIEW_MATH_PATTERN =
+	/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$])?)\$/g;
+
+/**
+ * Splits a preview string into plain-text and math segments so the navigator
+ * can render the formulas with KaTeX instead of showing the raw delimiters.
+ */
+export const splitPreviewMath = (text: string): ChatNavigatorPreviewSegment[] => {
+	if (!text) {
+		return [];
+	}
+
+	const segments: ChatNavigatorPreviewSegment[] = [];
+	let lastIndex = 0;
+
+	for (const match of text.matchAll(PREVIEW_MATH_PATTERN)) {
+		const index = match.index ?? 0;
+
+		// A backslash-escaped dollar is literal text, not a delimiter.
+		if (index > 0 && text[index - 1] === '\\') {
+			continue;
+		}
+
+		if (index > lastIndex) {
+			segments.push({ type: 'text', value: text.slice(lastIndex, index) });
+		}
+
+		const [raw, doubleDollar, displayBracket, inlineParen, singleDollar] = match;
+		const value = (doubleDollar ?? displayBracket ?? inlineParen ?? singleDollar ?? '').trim();
+
+		if (value) {
+			segments.push({
+				type: 'math',
+				value,
+				display: doubleDollar !== undefined || displayBracket !== undefined
+			});
+		} else {
+			segments.push({ type: 'text', value: raw });
+		}
+
+		lastIndex = index + raw.length;
+	}
+
+	if (lastIndex < text.length) {
+		segments.push({ type: 'text', value: text.slice(lastIndex) });
+	}
+
+	return segments;
+};
 
 const getContentText = (content: unknown): string => {
 	if (typeof content === 'string') {

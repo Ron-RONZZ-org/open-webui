@@ -169,9 +169,14 @@
 			`#${CSS.escape(`message-${id}`)}`
 		);
 		element?.scrollIntoView({ block: 'center' });
-		element?.animate([{ backgroundColor: '#a5a5c544' }, { backgroundColor: 'transparent' }], {
-			duration: 2200
-		});
+		element?.animate(
+			[
+				{ backgroundColor: 'transparent', borderRadius: '0.75rem', offset: 0 },
+				{ backgroundColor: '#a5a5c544', borderRadius: '0.75rem', offset: 0.12 },
+				{ backgroundColor: 'transparent', borderRadius: '0.75rem', offset: 1 }
+			],
+			{ duration: 900, easing: 'ease-out' }
+		);
 	};
 
 	export const scrollToTop = async () => {

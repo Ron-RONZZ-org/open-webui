@@ -5642,11 +5642,13 @@
 						{/if}
 					</div>
 
-					<ChatNavigator
-						{history}
-						container={messagesContainerElement}
-						onSelect={(id) => messagesRef?.scrollToMessage(id)}
-					/>
+					{#if !embedded}
+						<ChatNavigator
+							{history}
+							container={messagesContainerElement}
+							onSelect={(id) => messagesRef?.scrollToMessage(id)}
+						/>
+					{/if}
 				</div>
 
 				{#if !embedded}

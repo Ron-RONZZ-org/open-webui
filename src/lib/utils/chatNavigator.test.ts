@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getChatNavigatorItems, getMessagePreview } from './chatNavigator';
+import { getChatNavigatorItems, getMessagePreview, splitPreviewMath } from './chatNavigator';
 
 const buildHistory = (messages: Array<Record<string, any>>, currentId: string) => ({
 	currentId,
@@ -92,5 +92,43 @@ describe('getMessagePreview', () => {
 	it('returns an empty string for a message without text', () => {
 		expect(getMessagePreview({ content: '' })).toBe('');
 		expect(getMessagePreview({})).toBe('');
+	});
+});
+
+describe('splitPreviewMath', () => {
+	it('splits inline and display math from the text', () => {
+		expect(splitPreviewMath('For $P=P(V,T)$ or $$x^2$$')).toEqual([
+			{ type: 'text', value: 'For ' },
+			{ type: 'math', value: 'P=P(V,T)', display: false },
+			{ type: 'text', value: ' or ' },
+			{ type: 'math', value: 'x^2', display: true }
+		]);
+	});
+
+	it('supports \\(...\\) and \\[...\\] delimiters', () => {
+		expect(splitPreviewMath('a \\(x\\) b \\[y\\] c')).toEqual([
+			{ type: 'text', value: 'a ' },
+			{ type: 'math', value: 'x', display: false },
+			{ type: 'text', value: ' b ' },
+			{ type: 'math', value: 'y', display: true },
+			{ type: 'text', value: ' c' }
+		]);
+	});
+
+	it('keeps currency amounts as text', () => {
+		expect(splitPreviewMath('costs $5 and $10')).toEqual([
+			{ type: 'text', value: 'costs $5 and $10' }
+		]);
+	});
+
+	it('keeps escaped dollars as text', () => {
+		expect(splitPreviewMath('a \\$x\\$ b')).toEqual([{ type: 'text', value: 'a \\$x\\$ b' }]);
+	});
+
+	it('returns a single text segment when there is no math', () => {
+		expect(splitPreviewMath('plain words only')).toEqual([
+			{ type: 'text', value: 'plain words only' }
+		]);
+		expect(splitPreviewMath('')).toEqual([]);
 	});
 });
