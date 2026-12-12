@@ -168,7 +168,7 @@
 		const row = getMessagesContainer()?.querySelector<HTMLElement>(
 			`#${CSS.escape(`message-${id}`)}`
 		);
-		row?.scrollIntoView({ block: 'center' });
+		row?.scrollIntoView({ block: 'start' });
 
 		// Highlight the user-message bubble rather than the full-width row; fall
 		// back to the row for messages that have no bubble (e.g. an assistant
