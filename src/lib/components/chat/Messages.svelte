@@ -165,18 +165,27 @@
 		messagesCount = null;
 		buildMessages();
 		await tick();
-		const element = getMessagesContainer()?.querySelector<HTMLElement>(
+		const row = getMessagesContainer()?.querySelector<HTMLElement>(
 			`#${CSS.escape(`message-${id}`)}`
 		);
-		element?.scrollIntoView({ block: 'center' });
-		element?.animate(
-			[
-				{ backgroundColor: 'transparent', borderRadius: '0.75rem', offset: 0 },
-				{ backgroundColor: '#a5a5c544', borderRadius: '0.75rem', offset: 0.12 },
-				{ backgroundColor: 'transparent', borderRadius: '0.75rem', offset: 1 }
-			],
-			{ duration: 900, easing: 'ease-out' }
-		);
+		row?.scrollIntoView({ block: 'center' });
+
+		// Highlight the user-message bubble rather than the full-width row; fall
+		// back to the row for messages that have no bubble (e.g. an assistant
+		// message opened from a deep link).
+		const bubble = row?.querySelector<HTMLElement>('[data-message-bubble]') ?? null;
+		const target = bubble ?? row;
+		if (!target) return;
+
+		const endBackground = getComputedStyle(target).backgroundColor;
+		const rounding = bubble ? {} : { borderRadius: '0.75rem' };
+		const keyframes: Keyframe[] = [
+			{ backgroundColor: endBackground, ...rounding, offset: 0 },
+			{ backgroundColor: '#a5a5c544', ...rounding, offset: 0.12 },
+			{ backgroundColor: endBackground, ...rounding, offset: 1 }
+		];
+
+		target.animate(keyframes, { duration: 900, easing: 'ease-out' });
 	};
 
 	export const scrollToTop = async () => {
