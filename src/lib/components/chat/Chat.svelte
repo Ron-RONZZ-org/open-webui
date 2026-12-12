@@ -128,6 +128,7 @@
 	import Messages from '$lib/components/chat/Messages.svelte';
 	import Navbar from '$lib/components/chat/Navbar.svelte';
 	import ChatControls from './ChatControls.svelte';
+	import ChatNavigator from './ChatNavigator.svelte';
 	import EventConfirmDialog from '../common/ConfirmDialog.svelte';
 	import ElicitationDialog from './ElicitationDialog.svelte';
 	import DeleteConfirmDialog from '../common/ConfirmDialog.svelte';
@@ -5640,6 +5641,12 @@
 							</div>
 						{/if}
 					</div>
+
+					<ChatNavigator
+						{history}
+						container={messagesContainerElement}
+						onSelect={(id) => messagesRef?.scrollToMessage(id)}
+					/>
 				</div>
 
 				{#if !embedded}

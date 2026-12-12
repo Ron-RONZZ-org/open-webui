@@ -23,8 +23,10 @@
 #   I. a request-context native tool loop for stateless REST API calls.
 #   J. a called tool name that is not registered gets a "did you mean" list of
 #      the closest registered names, so a bare MCP name is correctable.
+#   K. a DeepSeek-style chat message navigator: a right-edge rail of the user
+#      messages in the active branch, with hover previews and click-to-jump.
 #
-# D and E live in the Svelte frontend, so the image builds the frontend from
+# D, E and K live in the Svelte frontend, so the image builds the frontend from
 # this source tree as well as overlaying the patched backend modules.
 
 ######## Frontend ########
