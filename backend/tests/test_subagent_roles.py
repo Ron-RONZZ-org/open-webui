@@ -36,6 +36,8 @@ def test_subagent_session_prompt_names_agent_parent_and_tools():
     assert 'deleg_abc123' in prompt
     assert 'contact_parent' in prompt
     assert 'signal_completion_to_parent' in prompt
+    # A subagent may delegate further; the restriction must not reappear.
+    assert 'Do not delegate further' not in prompt
 
 
 def test_tag_names_accepts_strings_and_dicts():

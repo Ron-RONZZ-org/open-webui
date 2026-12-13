@@ -2070,11 +2070,8 @@ async def delegate_task(
     """
     if __request__ is None:
         return 'Error: request context not available.'
-    if (
-        getattr(__request__.state, 'internal', False) is True
-        or getattr(__request__.state, 'is_subagent', False) is True
-    ):
-        return 'Error: sub-agents cannot delegate recursively.'
+    if getattr(__request__.state, 'internal', False) is True:
+        return 'Error: internal task workers cannot delegate.'
 
     if agent or mode == 'session':
         if not agent:

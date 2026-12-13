@@ -796,16 +796,16 @@ async def get_builtin_tools(
         is_builtin_tool_enabled('subagents')
         and config.get('subagents.enable')
         and getattr(request.state, 'internal', False) is not True
-        and not is_subagent_session
         and getattr(request.state, 'direct', False) is not True
         and not is_temporary_chat_id(metadata.get('chat_id'))
     ):
         builtin_functions.extend([delegate_task, timer, message_subagent])
 
     # A visible subagent owns its own session: it can report to the parent and
-    # signal completion, but it cannot delegate again. The initial delegated run
-    # carries `is_subagent`; later user turns are detected from the chat's
-    # `meta.delegation`, so the child keeps the tools for the whole session.
+    # signal completion. It may also delegate further — the summon still goes
+    # through the user approval gate in `delegate_session`. The initial delegated
+    # run carries `is_subagent`; later user turns are detected from the chat's
+    # `meta.delegation`, so the child keeps these tools for the whole session.
     if config.get('subagents.enable') and is_subagent_session:
         builtin_functions.extend([contact_parent, signal_completion_to_parent])
 
