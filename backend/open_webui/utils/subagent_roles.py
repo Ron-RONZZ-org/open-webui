@@ -61,7 +61,7 @@ def add_agents_to_tool_spec(spec: dict, agents: list[dict]) -> None:
     if not agents:
         return
     lines = [
-        f"- `{agent['id']}` — {agent['description']}" if agent.get('description') else f"- `{agent['id']}`"
+        f'- `{agent["id"]}` — {agent["description"]}' if agent.get('description') else f'- `{agent["id"]}`'
         for agent in agents
     ]
     spec['description'] = (
@@ -72,9 +72,9 @@ def add_agents_to_tool_spec(spec: dict, agents: list[dict]) -> None:
     parameters = spec.get('parameters') or {}
     properties = parameters.get('properties') or {}
     if isinstance(properties.get('agent'), dict):
-        properties['agent']['description'] = 'The role model id. One of: ' + ', '.join(
-            agent['id'] for agent in agents
-        ) + '.'
+        properties['agent']['description'] = (
+            'The role model id. One of: ' + ', '.join(agent['id'] for agent in agents) + '.'
+        )
 
 
 def subagent_session_prompt(delegation: dict | None) -> str:
