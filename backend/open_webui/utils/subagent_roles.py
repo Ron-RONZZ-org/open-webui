@@ -51,6 +51,32 @@ def agent_tool_ids(meta: dict | None) -> list[str]:
     return [str(item) for item in ((meta or {}).get('toolIds') or []) if item]
 
 
+def add_agents_to_tool_spec(spec: dict, agents: list[dict]) -> None:
+    """Append the available subagents to a ``delegate_task`` tool spec, in place.
+
+    The id list goes into both the tool description (with each agent's
+    description) and the ``agent`` parameter, so the model discovers targets
+    from the spec instead of a prompt-side routing table.
+    """
+    if not agents:
+        return
+    lines = [
+        f"- `{agent['id']}` — {agent['description']}" if agent.get('description') else f"- `{agent['id']}`"
+        for agent in agents
+    ]
+    spec['description'] = (
+        (spec.get('description') or '').rstrip()
+        + '\n\nAvailable subagents (pass the id as the `agent` argument):\n'
+        + '\n'.join(lines)
+    )
+    parameters = spec.get('parameters') or {}
+    properties = parameters.get('properties') or {}
+    if isinstance(properties.get('agent'), dict):
+        properties['agent']['description'] = 'The role model id. One of: ' + ', '.join(
+            agent['id'] for agent in agents
+        ) + '.'
+
+
 def subagent_session_prompt(delegation: dict | None) -> str:
     """Build the system brief for a visible subagent session.
 

@@ -3,6 +3,7 @@ import pytest
 from open_webui.utils.subagent_roles import (
     AGENT_TAG,
     DEFAULT_CONTACT_ALLOWANCE,
+    add_agents_to_tool_spec,
     agent_tool_ids,
     is_agent_model,
     needs_quota_approval,
@@ -57,6 +58,29 @@ def test_agent_tool_ids_reads_meta():
         'server:mcp:b',
     ]
     assert agent_tool_ids(None) == []
+
+
+def test_add_agents_to_tool_spec_lists_ids_and_descriptions():
+    spec = {
+        'description': 'Delegate focused work.',
+        'parameters': {'properties': {'agent': {'description': 'old'}}},
+    }
+    agents = [
+        {'id': 'veramiko-plotter', 'name': 'Plotter', 'description': 'Draws plots.'},
+        {'id': 'veramiko-statistician', 'name': 'Statistician', 'description': ''},
+    ]
+    add_agents_to_tool_spec(spec, agents)
+    assert 'Available subagents' in spec['description']
+    assert '`veramiko-plotter` — Draws plots.' in spec['description']
+    assert '`veramiko-statistician`' in spec['description']
+    assert 'veramiko-plotter, veramiko-statistician' in spec['parameters']['properties']['agent']['description']
+
+
+def test_add_agents_to_tool_spec_is_a_noop_without_agents():
+    spec = {'description': 'Delegate focused work.', 'parameters': {'properties': {'agent': {'description': 'old'}}}}
+    add_agents_to_tool_spec(spec, [])
+    assert spec['description'] == 'Delegate focused work.'
+    assert spec['parameters']['properties']['agent']['description'] == 'old'
 
 
 def test_quota_allows_first_allowance_contacts():

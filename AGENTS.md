@@ -15,6 +15,10 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
   contains `subagent` (previously `veramiko-agent`). `delegate_session` also enforces the
   caller's read access on the target model (`check_model_access`) and returns
   `Error: the requested subagent is not available (<reason>)`.
+- The `delegate_task` tool description is **dynamic**: `utils/tools.py` appends the
+  access-filtered `subagent`-tagged models (id + description) from
+  `utils.subagents.list_delegatable_agents`, and lists their ids in the `agent` parameter.
+  Agents learn the available targets from the spec, not from a prompt-side routing table.
 
 ## Local-only tooling (`tools/ronzz/`)
 

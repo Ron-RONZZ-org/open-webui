@@ -605,6 +605,19 @@ def get_attached_knowledge(model: dict, metadata: dict) -> list[dict]:
     return knowledge
 
 
+async def _add_delegatable_agents_to_spec(spec: dict, user: dict) -> None:
+    """Append the live, access-filtered subagent list to ``delegate_task``.
+
+    The list travels with the tool description (and the ``agent`` parameter) so
+    the model discovers the ids from the spec, not from a prompt-side table.
+    """
+    from open_webui.utils.subagent_roles import add_agents_to_tool_spec
+    from open_webui.utils.subagents import list_delegatable_agents
+
+    agents = await list_delegatable_agents(user.get('id') or '', user.get('role') or '')
+    add_agents_to_tool_spec(spec, agents)
+
+
 async def get_builtin_tools(
     request: Request, extra_params: dict, features: dict = None, model: dict = None, is_note_chat: bool = False
 ) -> dict[str, dict]:
@@ -943,6 +956,9 @@ async def get_builtin_tools(
             parameters.get('properties', {}).pop('background', None)
             if isinstance(parameters.get('required'), list):
                 parameters['required'] = [name for name in parameters['required'] if name != 'background']
+
+        if func.__name__ == 'delegate_task':
+            await _add_delegatable_agents_to_spec(spec, user)
 
         tools_dict[func.__name__] = {
             'tool_id': f'builtin:{func.__name__}',

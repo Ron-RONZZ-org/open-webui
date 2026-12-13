@@ -811,6 +811,51 @@ async def _agent_access_denial(user: UserModel, role_model) -> str | None:
     return None
 
 
+async def list_delegatable_agents(user_id: str, user_role: str) -> list[dict[str, str]]:
+    """Accessible subagent-tagged models as ``{id, name, description}``.
+
+    Feeds the ``delegate_task`` tool description so a model learns the ids at
+    runtime instead of relying on a hand-maintained routing table. Ownership and
+    read grants are checked here; ``delegate_session`` remains the authoritative
+    check (it also enforces chained base-model access).
+    """
+    from open_webui.config import BYPASS_ADMIN_ACCESS_CONTROL
+    from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL
+    from open_webui.models.access_grants import AccessGrants
+
+    candidates = []
+    for model in await Models.get_models():
+        meta = model.meta.model_dump() if model.meta else {}
+        if is_agent_model(meta, model.base_model_id):
+            candidates.append((model, meta))
+    if not candidates:
+        return []
+
+    bypass = BYPASS_MODEL_ACCESS_CONTROL or (user_role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL)
+    if bypass:
+        accessible = {model.id for model, _ in candidates}
+    else:
+        accessible = await AccessGrants.get_accessible_resource_ids(
+            user_id=user_id,
+            resource_type='model',
+            resource_ids=[model.id for model, _ in candidates],
+            permission='read',
+        )
+
+    return sorted(
+        (
+            {
+                'id': model.id,
+                'name': model.name or model.id,
+                'description': (meta.get('description') or '').strip(),
+            }
+            for model, meta in candidates
+            if model.user_id == user_id or model.id in accessible
+        ),
+        key=lambda agent: agent['id'],
+    )
+
+
 async def delegate_session(
     task: str,
     context: str,
