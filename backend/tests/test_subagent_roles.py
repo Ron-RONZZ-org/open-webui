@@ -38,14 +38,17 @@ def test_subagent_session_prompt_names_agent_parent_and_tools():
 
 
 def test_tag_names_accepts_strings_and_dicts():
-    assert tag_names(['Veramiko-Agent', {'name': 'Other'}]) == [AGENT_TAG, 'other']
+    assert tag_names(['Subagent', {'name': 'Other'}]) == [AGENT_TAG, 'other']
 
 
 def test_agent_model_requires_custom_model_and_tag():
+    assert AGENT_TAG == 'subagent'
     assert is_agent_model({'tags': [{'name': AGENT_TAG}]}, 'deepseek-flash')
     assert not is_agent_model({'tags': [{'name': AGENT_TAG}]}, None)
     assert not is_agent_model({'tags': [{'name': 'other'}]}, 'deepseek-flash')
     assert not is_agent_model(None, 'deepseek-flash')
+    # hard rename: the old tag is no longer accepted
+    assert not is_agent_model({'tags': [{'name': 'veramiko-agent'}]}, 'deepseek-flash')
 
 
 def test_agent_tool_ids_reads_meta():

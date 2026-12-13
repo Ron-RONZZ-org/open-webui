@@ -33,7 +33,6 @@ from open_webui.utils.misc import (
     is_raster_image_content_type,
 )
 from open_webui.utils.subagent_roles import (
-    AGENT_TAG,
     DEFAULT_CONTACT_ALLOWANCE,
     agent_tool_ids,
     is_agent_model,
@@ -786,6 +785,32 @@ def _parent_run(metadata: dict) -> dict:
     }
 
 
+async def _agent_access_denial(user: UserModel, role_model) -> str | None:
+    """Return the denial reason when the user may not read the target model.
+
+    Mirrors the chat-completion gate (``main.py``): ``BYPASS_MODEL_ACCESS_CONTROL``
+    or an admin with ``BYPASS_ADMIN_ACCESS_CONTROL`` skips the check. The import
+    is lazy because ``utils.models`` imports the provider routers.
+    """
+    from open_webui.config import BYPASS_ADMIN_ACCESS_CONTROL
+    from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL
+    from open_webui.utils.models import check_model_access
+
+    if BYPASS_MODEL_ACCESS_CONTROL or (user.role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL):
+        return None
+    try:
+        await check_model_access(user, {'id': role_model.id}, model_info=role_model)
+    except Exception as exc:
+        log.warning(
+            'Subagent access denied: user_id=%r agent=%r reason=%s',
+            user.id,
+            role_model.id,
+            exc,
+        )
+        return 'access denied' if str(exc) == 'Model not found' else 'unknown error'
+    return None
+
+
 async def delegate_session(
     task: str,
     context: str,
@@ -812,12 +837,16 @@ async def delegate_session(
     if not parent_chat_id or not user_data.get('id'):
         return 'Error: chat and user context are required.'
 
+    user = UserModel(**user_data)
     role_model = await Models.get_model_by_id(agent)
     if not role_model:
-        return f'Error: agent model {agent!r} not found.'
+        return 'Error: the requested subagent is not available (model not found).'
     role_meta = role_model.meta.model_dump() if role_model.meta else {}
     if not is_agent_model(role_meta, role_model.base_model_id):
-        return f'Error: {agent!r} is not a delegatable agent (missing tag {AGENT_TAG}).'
+        return 'Error: the requested subagent is not available (model not found).'
+    denial = await _agent_access_denial(user, role_model)
+    if denial:
+        return f'Error: the requested subagent is not available ({denial}).'
     role_name = role_model.name or agent
     role_tool_ids = agent_tool_ids(role_meta)
 
@@ -837,7 +866,6 @@ async def delegate_session(
             ensure_ascii=False,
         )
 
-    user = UserModel(**user_data)
     parent_run = _parent_run(metadata)
     prompt_files = _select_files(metadata, file_ids)
     session_id = metadata.get('session_id') or ''

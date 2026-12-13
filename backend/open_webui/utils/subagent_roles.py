@@ -6,7 +6,7 @@ This module deliberately imports nothing from the application so the unit suite
 
 from __future__ import annotations
 
-AGENT_TAG = 'veramiko-agent'
+AGENT_TAG = 'subagent'
 DEFAULT_CONTACT_ALLOWANCE = 5
 MAX_CONTACT_ALLOWANCE = 100
 
@@ -41,7 +41,7 @@ def tag_names(tags) -> list[str]:
 
 
 def is_agent_model(meta: dict | None, base_model_id: str | None) -> bool:
-    """A delegatable role is a custom model tagged ``veramiko-agent``."""
+    """A delegatable role is a custom model tagged ``subagent``."""
     if not base_model_id:
         return False
     return AGENT_TAG in tag_names((meta or {}).get('tags'))

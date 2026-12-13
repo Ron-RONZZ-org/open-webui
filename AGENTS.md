@@ -11,6 +11,10 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
   stack lives on `ronzz-linux-server-2` at `/opt/openwebui/`.
 - Keep fork patches identifiable: overlay individual backend files in `Dockerfile.ronzz` and add
   the matching assertion to the CI image gate when a new module is shipped.
+- Visible-session delegation: a custom model is a delegation target when its `meta.tags`
+  contains `subagent` (previously `veramiko-agent`). `delegate_session` also enforces the
+  caller's read access on the target model (`check_model_access`) and returns
+  `Error: the requested subagent is not available (<reason>)`.
 
 ## Local-only tooling (`tools/ronzz/`)
 
