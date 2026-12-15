@@ -19,6 +19,11 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
   access-filtered `subagent`-tagged models (id + description) from
   `utils.subagents.list_delegatable_agents`, and lists their ids in the `agent` parameter.
   Agents learn the available targets from the spec, not from a prompt-side routing table.
+- Stateless REST API built-in tools: `utils/builtin_scope.py` gives stateless requests
+  (no `session_id`, empty `chat_id`, `tool_loop: "server"`) the model's built-in tools, just
+  like UI chats. `filter_stateless_tools` hides interactive/subagent builtins (`ask_user`,
+  `delegate_task`, `message_subagent`, `timer`, `contact_parent`, `signal_completion_to_parent`);
+  `tool_loop: "client"` and caller-supplied `tools` keep the raw contract.
 
 ## Local-only tooling (`tools/ronzz/`)
 

@@ -86,6 +86,7 @@ from open_webui.utils.access_control.files import get_owner_accessible_folder_fi
 from open_webui.utils.access_control.folders import has_folder_access
 from open_webui.utils.ask_user import stage_ask_user_tool_calls
 from open_webui.utils.audit import log_model_usage
+from open_webui.utils.builtin_scope import should_use_builtin_tools
 from open_webui.utils.chat import generate_chat_completion
 from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
 from open_webui.utils.code_interpreter import execute_code_jupyter
@@ -2243,10 +2244,15 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     pending_assistant_message = None
     chat = await Chats.get_chat_by_id(chat_id) if is_saved_chat_id(chat_id) else None
     is_note_chat = bool(chat and (chat.meta or {}).get('internal') is True and (chat.meta or {}).get('type') == 'note')
-    use_builtin_tools = is_note_chat or (
-        bool(metadata.get('session_id'))
-        and metadata.get('params', {}).get('function_calling') != 'legacy'
-        and (model.get('info', {}).get('meta', {}).get('capabilities') or {}).get('builtin_tools', True)
+    model_capabilities = model.get('info', {}).get('meta', {}).get('capabilities') or {}
+    use_builtin_tools = should_use_builtin_tools(
+        is_note_chat=is_note_chat,
+        session_id=metadata.get('session_id'),
+        chat_id=chat_id,
+        tool_loop=metadata.get('tool_loop'),
+        function_calling=metadata.get('params', {}).get('function_calling'),
+        builtin_tools_capability=model_capabilities.get('builtin_tools', True),
+        explicit_tools=payload_tools is not None,
     )
     metadata['include_file_context'] = bool(
         chat and chat.user_id == user.id and payload_tools is None and use_builtin_tools
@@ -2980,8 +2986,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             metadata['mcp_clients'] = mcp_clients
 
         # Inject builtin tools for native function calling based on enabled features and model capability.
-        # Only inject when the request originates from the UI (identified by session_id).
-        # API callers don't expect hidden tools; they can explicitly request tools via tool_ids.
+        # UI requests are identified by session_id; stateless REST requests on the server-side tool loop
+        # receive the same builtin set (interactive tools are filtered by filter_stateless_tools).
         if use_builtin_tools:
             if model_builtin_tools.get('knowledge', True):
                 from html import escape

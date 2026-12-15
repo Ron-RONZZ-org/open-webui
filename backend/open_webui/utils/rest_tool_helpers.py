@@ -11,12 +11,13 @@ import re
 import time
 from typing import Any
 
+from open_webui.utils.builtin_scope import STATELESS_BLOCKED_TOOL_NAMES
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.middleware import _is_tool_result_error, tool_result_content
 
 log = logging.getLogger(__name__)
 
-BLOCKED_TOOL_NAMES = {'ask_user'}
+BLOCKED_TOOL_NAMES = STATELESS_BLOCKED_TOOL_NAMES
 BLOCKED_TOOL_TYPES = {'terminal'}
 
 TOOL_TRACE_MODES = {'none', 'summary', 'full'}
@@ -51,16 +52,12 @@ def filter_stateless_tools(form_data: dict, metadata: dict) -> set[str]:
     """
     tools = dict(metadata.get('tools') or {})
     blocked = {name for name, tool in tools.items() if _blocked_tool(name, tool)}
-    if 'ask_user' in tools:
-        blocked.add('ask_user')
 
     metadata['tools'] = {name: tool for name, tool in tools.items() if name not in blocked}
 
     specs = form_data.get('tools')
     if isinstance(specs, list):
-        form_data['tools'] = [
-            spec for spec in specs if (spec.get('function') or {}).get('name') not in blocked | {'ask_user'}
-        ]
+        form_data['tools'] = [spec for spec in specs if (spec.get('function') or {}).get('name') not in blocked]
 
     params = metadata.setdefault('params', {})
     if params.get('tool_approval_mode') != 'full':
