@@ -162,7 +162,13 @@ async def request_user_input(
     if not isinstance(output, dict):
         return {'status': 'error', 'error': 'Invalid user input response.'}
     if output.get('error'):
-        return {'status': 'error', 'error': output.get('error')}
+        error = output.get('error')
+        if error == 'Client session disconnected.':
+            error = (
+                'Client session disconnected. The browser tab is gone; do not retry. '
+                'Ask the user to reopen this chat tab and resend the request.'
+            )
+        return {'status': 'error', 'error': error}
     if output.get('status') == 'cancelled':
         return {'status': 'cancelled', 'answers': {}}
     return {'status': 'answered', 'answers': output.get('answers', {})}

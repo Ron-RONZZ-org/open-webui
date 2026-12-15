@@ -5407,3 +5407,244 @@ async def delete_calendar_event(
     except Exception as e:
         log.exception(f'delete_calendar_event error: {e}')
         return JSONCodec.dumps({'error': str(e)})
+
+
+# =============================================================================
+# PAYLOAD AND RETRY TOOLS
+# =============================================================================
+
+
+def _payload_file_name(name: str, payload_id: str) -> str:
+    base = os.path.basename(str(name or '').strip())
+    if not base:
+        return f'payload-{payload_id.removeprefix("pay_")[:8]}.txt'
+    if not os.path.splitext(base)[1]:
+        base = f'{base}.txt'
+    return base
+
+
+async def save_payload(
+    content: str,
+    name: str = '',
+    __request__: Request = None,
+    __user__: dict = None,
+    __metadata__: dict = None,
+    __chat_id__: str = None,
+    __message_id__: str = None,
+    __event_emitter__: callable = None,
+) -> str:
+    """
+    Save a long text payload once and get a short reference to reuse in any tool argument.
+
+    Use this before calling a tool with a large argument — page wikitext, a long
+    script, a delegation brief — instead of repeating the text in every call. Pass
+    the returned reference exactly as a string argument, for example
+    `@payload:pay_...`; the server replaces it with the saved text before the tool
+    runs. The payload is also saved as a visible chat file. If the tool fails, retry
+    with the same short reference or use retry_tool_call instead of rewriting the
+    content.
+
+    :param content: The full text to save.
+    :param name: Optional file name for the visible chat file.
+    :return: JSON with payload_id, ref, bytes, and the chat file record when saved.
+    """
+    from open_webui.utils.tool_payloads import ToolPayloadError, default_payload_root, save_payload as store_payload
+
+    metadata = __metadata__ or {}
+    user_id = (__user__ or {}).get('id')
+    chat_id = __chat_id__ or metadata.get('chat_id') or ''
+    if not user_id:
+        return JSONCodec.dumps({'status': 'error', 'error': 'User context not available'})
+
+    try:
+        record = await asyncio.to_thread(
+            store_payload,
+            default_payload_root(),
+            user_id,
+            chat_id,
+            content,
+            name,
+        )
+    except ToolPayloadError as exc:
+        return JSONCodec.dumps({'status': 'error', 'error': str(exc)}, ensure_ascii=False)
+
+    payload_id = record['id']
+    file_name = _payload_file_name(name, payload_id)
+    result = {
+        'status': 'success',
+        'payload_id': payload_id,
+        'ref': f'@payload:{payload_id}',
+        'name': file_name,
+        'bytes': record['bytes'],
+    }
+    warnings = []
+
+    if __request__ is not None:
+        try:
+            user_model = await Users.get_user_by_id(user_id)
+            if user_model is not None:
+                file_record = await _persist_staged_file(
+                    __request__,
+                    content.encode('utf-8'),
+                    file_name,
+                    metadata,
+                    user_model,
+                )
+                chat_id = __chat_id__ or metadata.get('chat_id')
+                message_id = __message_id__ or metadata.get('message_id')
+                if is_saved_chat_id(chat_id) and message_id:
+                    await _attach_staged_files([file_record], chat_id, message_id, __event_emitter__)
+                result['file_id'] = file_record.get('id')
+                result['url'] = file_record.get('url')
+                result['path'] = file_record.get('path')
+                result['file'] = file_record
+        except Exception as err:
+            log.warning('Failed to expose payload %s as a chat file: %s', payload_id, err)
+            warnings.append('The payload was saved but could not be attached as a chat file.')
+
+    if warnings:
+        result['warnings'] = warnings
+    return JSONCodec.dumps(result, ensure_ascii=False)
+
+
+async def retry_tool_call(
+    call_id: str = '',
+    __request__: Request = None,
+    __user__: dict = None,
+    __metadata__: dict = None,
+    __chat_id__: str = None,
+    __message_id__: str = None,
+    __event_call__: callable = None,
+    __messages__: list = None,
+    __output__: list = None,
+    __call_id__: str = None,
+) -> str:
+    """
+    Re-run a previous tool call with the same arguments, including calls in earlier messages.
+
+    Use this after a transient failure instead of rewriting the tool arguments, or
+    to run the same call again after the state changed. The target may be a failed
+    or a successful call. Omit `call_id` to re-run the most recent previous call.
+    A call id is blocked after 3 consecutive failed executions (the original
+    failure counts); a successful run resets the count.
+
+    :param call_id: The id of the previous tool call to re-run; omit for the most recent call.
+    :return: The re-run tool call's result.
+    """
+    from open_webui.utils.middleware import execute_tool_call, process_tool_result, tool_result_content
+    from open_webui.utils.tool_retry import (
+        MAX_CONSECUTIVE_FAILURES,
+        count_consecutive_failures,
+        find_tool_call,
+    )
+
+    if __request__ is None:
+        return JSONCodec.dumps({'status': 'error', 'error': 'Request context not available.'})
+    metadata = __metadata__ or {}
+    user_id = (__user__ or {}).get('id')
+    chat_id = __chat_id__ or metadata.get('chat_id') or ''
+    if not user_id:
+        return JSONCodec.dumps({'status': 'error', 'error': 'User context not available.'})
+
+    live_output = __output__ if isinstance(__output__, list) else None
+    current_message_id = __message_id__ or metadata.get('message_id')
+
+    history_outputs_oldest = []
+    if chat_id and is_saved_chat_id(chat_id):
+        try:
+            user_model = await Users.get_user_by_id(user_id)
+            chat = (
+                await Chats.get_accessible_chat_by_id(chat_id, user_model, permission='write')
+                if user_model is not None
+                else None
+            )
+            if chat:
+                history_messages = (chat.chat or {}).get('history', {}).get('messages', {}) or {}
+                chain = []
+                cursor = current_message_id
+                seen = set()
+                while cursor and cursor not in seen:
+                    seen.add(cursor)
+                    message = history_messages.get(cursor)
+                    if not message:
+                        break
+                    chain.append((cursor, message))
+                    cursor = message.get('parentId')
+                for message_id, message in reversed(chain):
+                    if message_id == current_message_id and live_output is not None:
+                        continue
+                    output = message.get('output')
+                    if not isinstance(output, list):
+                        fetched = await Chats.get_message_by_id_and_message_id(chat_id, message_id)
+                        output = (fetched or {}).get('output')
+                    if isinstance(output, list) and output:
+                        history_outputs_oldest.append(output)
+        except Exception as err:
+            log.warning('retry_tool_call could not load earlier messages: %s', err)
+
+    newest_first = ([live_output] if live_output is not None else []) + list(reversed(history_outputs_oldest))
+    target_item, target_output = find_tool_call(newest_first, call_id=call_id, exclude_call_id=__call_id__)
+    if target_item is None:
+        return JSONCodec.dumps(
+            {
+                'status': 'error',
+                'error': (
+                    f'Tool call {call_id} was not found in this chat.'
+                    if call_id
+                    else 'No previous completed tool call was found to retry.'
+                ),
+            },
+            ensure_ascii=False,
+        )
+
+    target_call_id = target_item.get('call_id') or target_item.get('id')
+    chronological = list(history_outputs_oldest) + ([live_output] if live_output is not None else [])
+    failures = count_consecutive_failures(chronological, target_call_id)
+    if failures >= MAX_CONSECUTIVE_FAILURES:
+        return JSONCodec.dumps(
+            {
+                'status': 'error',
+                'error': (
+                    f'retry limit reached for tool call {target_call_id}: '
+                    f'{MAX_CONSECUTIVE_FAILURES} consecutive failures. Do not retry it; fix the cause or proceed without it.'
+                ),
+            },
+            ensure_ascii=False,
+        )
+
+    if live_output is not None and __call_id__:
+        for item in live_output:
+            if (
+                isinstance(item, dict)
+                and item.get('type') == 'function_call'
+                and (item.get('call_id') or item.get('id')) == __call_id__
+            ):
+                item['retry_target_call_id'] = target_call_id
+                break
+
+    target_call = {
+        **target_item,
+        'call_id': target_call_id,
+        'status': 'in_progress',
+    }
+    params, result, tool, tool_type, direct_tool = await execute_tool_call(
+        {'messages': __messages__ or []},
+        metadata,
+        __event_call__,
+        target_call,
+        tool_output=live_output,
+    )
+    if result is None and tool is None:
+        return 'Error: The retried tool call arguments could not be parsed.'
+    if tool is not None:
+        user_model = await Users.get_user_by_id(user_id)
+        result, _, _ = await process_tool_result(
+            __request__,
+            target_item.get('name', ''),
+            result,
+            tool_type,
+            direct_tool,
+            metadata,
+            user_model,
+        )
+    return tool_result_content(result)

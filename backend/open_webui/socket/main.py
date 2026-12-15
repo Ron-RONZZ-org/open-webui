@@ -59,6 +59,7 @@ from open_webui.utils.auth import get_verified_user_by_token
 from open_webui.utils.chat_id import is_saved_chat_id
 from open_webui.utils.json_codec import SOCKETIO_JSON, JSONCodec, dumps_bytes
 from open_webui.utils.misc import get_output_text
+from open_webui.utils.socket_sessions import is_input_event_type, resolve_event_session_id
 from open_webui.utils.redis import (
     build_sentinel_kwargs,
     build_sentinel_url,
@@ -1786,19 +1787,30 @@ def get_user_chat_session_id(user_id: str, chat_id: str) -> str | None:
 async def get_event_call(request_info):
     async def __event_caller__(event_data):
         session_id = request_info['session_id']
+        is_input_request = is_input_event_type(event_data.get('type'))
 
         # session_id is client-supplied; only the requesting user's own live session may be targeted.
         session = SESSION_POOL.get(session_id)
+        if (session is None or session.get('id') != request_info.get('user_id')) and is_input_request:
+            # A tab that reconnected while the model was working has a new socket id. Input
+            # and approval events may move to the user's live tab on the same saved chat.
+            candidate_session_id = None
+            if is_saved_chat_id(request_info.get('chat_id')):
+                candidate_session_id = await asyncio.to_thread(
+                    get_user_chat_session_id, request_info['user_id'], request_info['chat_id']
+                )
+            session_id = resolve_event_session_id(
+                session_id,
+                session,
+                request_info.get('user_id'),
+                candidate_session_id,
+            )
+            if session_id != request_info['session_id']:
+                request_info['session_id'] = session_id
+                session = SESSION_POOL.get(session_id)
         if session is None or session.get('id') != request_info.get('user_id'):
             log.warning(f'Event caller: session {session_id} not owned by requesting user or disconnected')
             return {'error': 'Client session disconnected.'}
-
-        is_input_request = event_data.get('type') in {
-            'confirmation',
-            'input',
-            'request:user_input',
-            'request:elicitation',
-        }
         interaction_id = str(uuid4()) if is_input_request else None
         timeout = WEBSOCKET_EVENT_CALLER_TIMEOUT
         if event_data.get('type') in ('request:user_input', 'request:elicitation') or (
