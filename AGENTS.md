@@ -11,6 +11,10 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
   stack lives on `ronzz-linux-server-2` at `/opt/openwebui/`.
 - Keep fork patches identifiable: overlay individual backend files in `Dockerfile.ronzz` and add
   the matching assertion to the CI image gate when a new module is shipped.
+- ronzz.ORG co-branding (sidebar name suffix `Sidebar.svelte` + splash wordmark `src/app.html`):
+  relies on the Open WebUI License clause 4(i) — deployment has ≤ 50 end users (verified 2
+  accounts on 2026-12-16). Re-evaluate if the instance ever exceeds 50 end users in a rolling
+  30-day window, or if a rebranded image is distributed publicly.
 - Visible-session delegation: a custom model is a delegation target when its `meta.tags`
   contains `subagent` (previously `veramiko-agent`). `delegate_session` also enforces the
   caller's read access on the target model (`check_model_access`) and returns
