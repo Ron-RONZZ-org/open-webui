@@ -1298,7 +1298,7 @@
 						/>
 					</a>
 
-					<a href="/" class="flex flex-1 px-0.5" on:click={newChatHandler}>
+					<a href="/" class="flex flex-1 items-center gap-1.5 px-0.5" on:click={newChatHandler}>
 						<!-- LICENSE covers this Open WebUI sidebar name.
 					Do not alter, remove, obscure, or replace it except as LICENSE permits:
 					https://docs.openwebui.com/license. -->
@@ -1308,6 +1308,13 @@
 						>
 							{$WEBUI_NAME}
 						</div>
+						<!-- ronzz.ORG co-branding wordmark (Open WebUI License clause 4(i): <= 50 end users). -->
+						<span
+							id="sidebar-ronzz-name"
+							class="self-center text-xs font-normal text-gray-400 dark:text-gray-500 whitespace-nowrap"
+						>
+							Ronzz.ORG
+						</span>
 					</a>
 					<Tooltip
 						content={$showSidebar ? $i18n.t('Close Sidebar') : $i18n.t('Open Sidebar')}
