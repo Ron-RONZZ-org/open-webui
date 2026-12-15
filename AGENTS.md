@@ -31,6 +31,12 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
 - Tool robustness: `utils/mcp/client.py` stores `connect_kwargs` and reconnects lazily on the
   next `call_tool` after a transport drop (cleared by `disconnect`). `utils/tool_calling.py`
   holds the repetition guard (third identical failed call is blocked with an error).
+- Transient model-stream retries: `utils/stream_retry.py` classifies aiohttp transport failures
+  (connection reset, incomplete chunked body, timeout) and retries with exponential backoff plus
+  equal jitter (`AIOHTTP_CLIENT_STREAM_RETRY_ATTEMPTS` default 3, `..._BASE_DELAY` 1s,
+  `..._MAX_DELAY` 8s). `utils/middleware.py` applies it to the initial stream, tool-call
+  continuation, and code-interpreter continuation only while no SSE event has been processed
+  (so partial output is never duplicated); on exhaustion it emits a clear mid-response error.
 - Payloads and retries: built-in `save_payload(content, name?)` stores text under
   `DATA_DIR/tool_payloads` scoped to user+chat (TTL pruned), also saves a visible chat file,
   and returns `@payload:<id>`; `execute_tool_call` resolves exact `@payload:<id>` string

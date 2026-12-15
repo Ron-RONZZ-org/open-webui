@@ -148,6 +148,11 @@ from open_webui.utils.skills import (
     replace_skill_mentions_with_labels,
     strip_skill_mentions,
 )
+from open_webui.utils.stream_retry import (
+    STREAM_INTERRUPTED_MESSAGE,
+    is_transient_stream_error,
+    retry_transient_stream,
+)
 from open_webui.utils.subagent_roles import subagent_session_prompt
 from open_webui.utils.task import (
     get_task_model_id,
@@ -4802,6 +4807,9 @@ async def streaming_chat_response_handler(response, ctx):
 
             stream_size = 0
             snapshot_size = 0
+            current_usage = None
+            # True once the current attempt has processed a usable SSE event.
+            stream_progress = False
 
             async def save_current_response_stream():
                 nonlocal stream_size, snapshot_size
@@ -4916,10 +4924,12 @@ async def streaming_chat_response_handler(response, ctx):
                     nonlocal prior_output
                     nonlocal last_response_id
                     nonlocal stream_size
+                    nonlocal stream_progress
 
                     response_tool_calls = []
                     prior_usage = usage
                     current_usage = {}
+                    stream_progress = False
                     form_data['model'] = current_form_data['model']
 
                     delta_count = 0
@@ -5069,6 +5079,7 @@ async def streaming_chat_response_handler(response, ctx):
                                 )
 
                             if data:
+                                stream_progress = True
                                 if 'event' in data and not getattr(request.state, 'direct', False):
                                     await event_emitter(data.get('event', {}))
 
@@ -5837,13 +5848,73 @@ async def streaming_chat_response_handler(response, ctx):
                         usage = {**(usage or {}), 'incomplete': True}
                     return normalize_usage(current_usage)
 
+                async def stream_with_transient_retry(get_response, current_form_data, prepare=None):
+                    """Consume one upstream stream, retrying transient transport failures.
+
+                    A retry only happens while no streamed SSE event has been processed for
+                    the attempt, so a partial reply is never emitted twice.
+                    """
+                    nonlocal stream_progress
+
+                    async def attempt_fn(attempt: int):
+                        nonlocal stream_progress
+                        stream_progress = False
+                        if prepare is not None:
+                            prepare()
+                        current_response = await get_response(attempt)
+                        if not isinstance(current_response, StreamingResponse):
+                            return current_response
+                        await stream_body_handler(current_response, current_form_data)
+                        return current_response
+
+                    def on_retry(next_attempt: int, max_attempts: int, delay: float, error: Exception):
+                        log.warning(
+                            'Retrying model stream after transient error (attempt %s/%s, waiting %.1fs): %s',
+                            next_attempt,
+                            max_attempts,
+                            delay,
+                            error,
+                        )
+
+                    return await retry_transient_stream(
+                        attempt_fn,
+                        lambda: stream_progress,
+                        on_retry=on_retry,
+                    )
+
                 output_start = len(prior_output)
+                initial_response_state = {'response': response}
+
+                async def next_initial_response(attempt: int):
+                    if attempt == 0:
+                        return initial_response_state['response']
+                    previous = initial_response_state['response']
+                    if getattr(previous, 'background', None) is not None:
+                        await previous.background()
+                    initial_response_state['response'] = None
+                    replacement = await generate_chat_completion(request, form_data, user)
+                    if not isinstance(replacement, StreamingResponse):
+                        if getattr(replacement, 'status_code', 200) >= 400:
+                            raise HTTPException(
+                                status_code=replacement.status_code,
+                                detail=get_message_error_content(get_response_error_detail(replacement)),
+                            )
+                        raise RuntimeError('Model provider did not return a stream while retrying.')
+                    initial_response_state['response'] = replacement
+                    return replacement
+
                 try:
-                    current_usage = await stream_body_handler(response, form_data)
+                    response = await stream_with_transient_retry(next_initial_response, form_data)
+                except Exception as e:
+                    if is_transient_stream_error(e):
+                        log.exception('Model stream failed before completing: %s', get_message_error_content(e))
+                        raise HTTPException(status_code=502, detail=STREAM_INTERRUPTED_MESSAGE) from e
+                    raise
                 finally:
                     log_model_usage(request, user, form_data['model'], current_usage)
-                    if response.background:
-                        await response.background()
+                    latest_response = initial_response_state['response']
+                    if getattr(latest_response, 'background', None) is not None:
+                        await latest_response.background()
 
                 tool_call_iterations = 0
                 max_tool_call_iterations = getattr(
@@ -6355,20 +6426,14 @@ async def streaming_chat_response_handler(response, ctx):
 
                         new_form_data = normalize_messages_for_model(new_form_data)
 
-                        res = await generate_chat_completion(
-                            request,
-                            new_form_data,
-                            user,
-                            bypass_system_prompt=True,
-                        )
-
-                        if isinstance(res, StreamingResponse):
+                        def prepare_continuation():
                             # Save accumulated output and start fresh.
                             # Responses API output_index values are relative
                             # to the current response — a clean output list
                             # keeps indices aligned. The display prefix
                             # ensures the UI shows tool history during
                             # streaming.
+                            nonlocal prior_output, output, output_start
                             prior_output = list(full_output())
                             # Trim the trailing empty placeholder message
                             # so it doesn't persist as a ghost item once
@@ -6383,10 +6448,26 @@ async def streaming_chat_response_handler(response, ctx):
                                     prior_output.pop()
                             output = []
                             output_start = len(prior_output)
-                            try:
-                                current_usage = await stream_body_handler(res, new_form_data)
-                            finally:
-                                log_model_usage(request, user, form_data['model'], current_usage)
+
+                        async def next_continuation_response(attempt: int):
+                            return await generate_chat_completion(
+                                request,
+                                new_form_data,
+                                user,
+                                bypass_system_prompt=True,
+                            )
+
+                        try:
+                            res = await stream_with_transient_retry(
+                                next_continuation_response,
+                                new_form_data,
+                                prepare=prepare_continuation,
+                            )
+                        except Exception:
+                            log_model_usage(request, user, form_data['model'], current_usage)
+                            raise
+                        if isinstance(res, StreamingResponse):
+                            log_model_usage(request, user, form_data['model'], current_usage)
                         elif getattr(res, 'status_code', 200) >= 400:
                             await emit_message_error(get_message_error_content(get_response_error_detail(res)))
                             break
@@ -6395,7 +6476,9 @@ async def streaming_chat_response_handler(response, ctx):
                     except Exception as e:
                         error_content = get_message_error_content(e)
                         log.exception('Tool-call continuation failed: %s', error_content)
-                        await emit_message_error(error_content)
+                        await emit_message_error(
+                            STREAM_INTERRUPTED_MESSAGE if is_transient_stream_error(e) else error_content
+                        )
                         break
 
                 if (
@@ -6577,18 +6660,21 @@ async def streaming_chat_response_handler(response, ctx):
 
                             new_form_data = normalize_messages_for_model(new_form_data)
 
-                            res = await generate_chat_completion(
-                                request,
-                                new_form_data,
-                                user,
-                                bypass_system_prompt=True,
-                            )
-
+                            try:
+                                res = await stream_with_transient_retry(
+                                    lambda attempt: generate_chat_completion(
+                                        request,
+                                        new_form_data,
+                                        user,
+                                        bypass_system_prompt=True,
+                                    ),
+                                    new_form_data,
+                                )
+                            except Exception:
+                                log_model_usage(request, user, form_data['model'], current_usage)
+                                raise
                             if isinstance(res, StreamingResponse):
-                                try:
-                                    await stream_body_handler(res, new_form_data)
-                                finally:
-                                    log_model_usage(request, user, form_data['model'], current_usage)
+                                log_model_usage(request, user, form_data['model'], current_usage)
                             elif getattr(res, 'status_code', 200) >= 400:
                                 await emit_message_error(get_message_error_content(get_response_error_detail(res)))
                                 break
@@ -6597,7 +6683,9 @@ async def streaming_chat_response_handler(response, ctx):
                         except Exception as e:
                             error_content = get_message_error_content(e)
                             log.exception('Code interpreter continuation failed: %s', error_content)
-                            await emit_message_error(error_content)
+                            await emit_message_error(
+                                STREAM_INTERRUPTED_MESSAGE if is_transient_stream_error(e) else error_content
+                            )
                             break
 
                 # Mark all in-progress items as completed
