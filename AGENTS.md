@@ -24,6 +24,21 @@ Local clone of the fork **`Ron-RONZZ-org/open-webui`** (GitHub), branch
   like UI chats. `filter_stateless_tools` hides interactive/subagent builtins (`ask_user`,
   `delegate_task`, `message_subagent`, `timer`, `contact_parent`, `signal_completion_to_parent`);
   `tool_loop: "client"` and caller-supplied `tools` keep the raw contract.
+- Browser input/approval events (`socket/main.py`): a stale `session_id` (tab reconnect or
+  network switch before the event is raised) resolves to the user's live tab on the same saved
+  chat via `get_user_chat_session_id` (`utils/socket_sessions.py`). When no live tab exists,
+  `utils/ask_user.py` returns a non-retryable "do not retry" error.
+- Tool robustness: `utils/mcp/client.py` stores `connect_kwargs` and reconnects lazily on the
+  next `call_tool` after a transport drop (cleared by `disconnect`). `utils/tool_calling.py`
+  holds the repetition guard (third identical failed call is blocked with an error).
+- Payloads and retries: built-in `save_payload(content, name?)` stores text under
+  `DATA_DIR/tool_payloads` scoped to user+chat (TTL pruned), also saves a visible chat file,
+  and returns `@payload:<id>`; `execute_tool_call` resolves exact `@payload:<id>` string
+  arguments before approval/schema validation (approval cards show the resolved content).
+  Built-in `retry_tool_call(call_id?)` re-runs any previous call (successful or failed) from
+  the current or earlier chat messages, blocks after 3 consecutive failed executions (the
+  original failure counts; success resets), and never retries rejected calls. Both belong to
+  the `payloads` builtin category.
 
 ## Local-only tooling (`tools/ronzz/`)
 

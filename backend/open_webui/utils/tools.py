@@ -109,6 +109,8 @@ from open_webui.tools.builtin import (
     create_skill,
     update_skill_files,
     write_note,
+    save_payload,
+    retry_tool_call,
 )
 from open_webui.utils.access_control import has_access, has_connection_access, has_permission
 from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
@@ -744,6 +746,10 @@ async def get_builtin_tools(
             user_can_upload=await has_user_chat_permission('file_upload'),
         ):
             builtin_functions.extend([list_chat_files, query_chat_files, grep_chat_files, view_file, display_file])
+
+    # Long tool-argument payloads and retrying previous tool calls
+    if is_builtin_tool_enabled('payloads'):
+        builtin_functions.extend([save_payload, retry_tool_call])
 
     # Knowledge base tools - conditional injection based on model knowledge
     # If model has attached knowledge (any type), only provide query_knowledge_files

@@ -157,8 +157,10 @@ from open_webui.utils.task import (
 )
 from open_webui.utils.terminals import upload_files_to_terminal
 from open_webui.utils.tool_approval import complete_tool_call, pending_tool_calls
+from open_webui.utils.tool_calling import tool_repetition_error
 from open_webui.utils.tool_filter import apply_tool_filter
 from open_webui.utils.tool_names import suggest_tool_names
+from open_webui.utils.tool_payloads import resolve_tool_arguments
 from open_webui.utils.tool_search import apply_tool_search, resolve_tool_call
 from open_webui.utils.tools import (
     connect_mcp_server,
@@ -3261,7 +3263,7 @@ async def build_chat_response_context(request, form_data, user, model, metadata,
     }
 
 
-async def execute_tool_call(form_data, metadata, event_caller, tool_call):
+async def execute_tool_call(form_data, metadata, event_caller, tool_call, tool_output=None):
     """Execute the saved function_call item, already resolved before approval staging."""
     name = tool_call.get('name', '')
     tool_args = tool_call.get('arguments', '{}')
@@ -3322,6 +3324,21 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call):
             return params, 'Error: Uploaded file display is not available.', None, None, False
     tool_type = tool.get('type', '')
     direct_tool = tool.get('direct', False)
+    if not tool_call.get('payloads_resolved'):
+        resolved_args, payload_error = resolve_tool_arguments(
+            tool_call.get('arguments', '{}'),
+            metadata.get('user_id'),
+            metadata.get('chat_id') or '',
+        )
+        if payload_error:
+            return params, f'Error: {payload_error}', tool, tool_type, direct_tool
+        if resolved_args != tool_call.get('arguments'):
+            try:
+                params = JSONCodec.loads(resolved_args)
+            except Exception:
+                return params, 'Error: Tool arguments are not valid JSON.', tool, tool_type, direct_tool
+            tool_call['arguments'] = resolved_args
+            tool_call['payloads_resolved'] = True
     # MCP servers validate their own arguments
     if tool_type != 'mcp':
         allowed_params = tool.get('spec', {}).get('parameters', {}).get('properties', {}).keys()
@@ -3370,6 +3387,8 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call):
                     extra_params={
                         '__messages__': form_data.get('messages', []),
                         '__files__': metadata.get('files') or [],
+                        '__output__': tool_output,
+                        '__call_id__': tool_call.get('call_id') or tool_call.get('id'),
                     },
                 )
                 result = await function(**params)
@@ -3466,7 +3485,7 @@ async def resume_tool_calls(request, form_data, user, model, metadata, message) 
 
         try:
             params, result, tool, tool_type, direct_tool = await execute_tool_call(
-                form_data, metadata, event_caller, item
+                form_data, metadata, event_caller, item, tool_output=output
             )
             files, embeds = [], []
             if result is None and tool is None:
@@ -5885,6 +5904,7 @@ async def streaming_chat_response_handler(response, ctx):
                             }
                         )
 
+                tool_history = []
                 while tool_calls and (
                     max_tool_call_iterations is None or tool_call_iterations < max_tool_call_iterations
                 ):
@@ -5910,8 +5930,27 @@ async def streaming_chat_response_handler(response, ctx):
                             arguments=function.get('arguments', '{}'),
                             status='failed' if error else item.get('status', 'in_progress'),
                         )
+                        if not error:
+                            resolved_args, payload_error = resolve_tool_arguments(
+                                item.get('arguments', '{}'),
+                                metadata.get('user_id'),
+                                metadata.get('chat_id') or '',
+                            )
+                            if payload_error:
+                                error = f'Error: {payload_error}'
+                                item['status'] = 'failed'
+                            elif resolved_args != item.get('arguments'):
+                                item['arguments'] = resolved_args
+                                item['payloads_resolved'] = True
+                                function['arguments'] = resolved_args
+                        if not error:
+                            repetition_error = tool_repetition_error(item, tool_history)
+                            if repetition_error:
+                                error = repetition_error
+                                item['status'] = 'failed'
                         if 'provider_function' in tool_call:
                             item['provider_function'] = tool_call['provider_function']
+                        tool_history.append(item)
                         if error:
                             output.append(
                                 {
@@ -5989,14 +6028,14 @@ async def streaming_chat_response_handler(response, ctx):
                     for tool_call in response_tool_calls:
                         if tool_call.get('name') != 'delegate_task':
                             tool_results[tool_call['call_id']] = await execute_tool_call(
-                                form_data, metadata, event_caller, tool_call
+                                form_data, metadata, event_caller, tool_call, tool_output=output
                             )
                     tool_results.update(
                         zip(
                             [tool_call['call_id'] for tool_call in delegate_calls],
                             await asyncio.gather(
                                 *(
-                                    execute_tool_call(form_data, metadata, event_caller, tool_call)
+                                    execute_tool_call(form_data, metadata, event_caller, tool_call, tool_output=output)
                                     for tool_call in delegate_calls
                                 )
                             ),

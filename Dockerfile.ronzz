@@ -27,6 +27,10 @@
 #      messages in the active branch, with hover previews and click-to-jump.
 #   L. stateless REST API calls on the server-side tool loop receive the model's
 #      built-in tools (interactive/subagent tools stay hidden).
+#   M. browser input/approval events follow a reconnected tab; MCP clients
+#      reconnect lazily after a transport drop; repeated failed tool calls are
+#      guarded; long tool arguments can be saved once and referenced with
+#      `@payload:<id>`; `retry_tool_call` re-runs any earlier call.
 #
 # D, E and K live in the Svelte frontend, so the image builds the frontend from
 # this source tree as well as overlaying the patched backend modules.
@@ -54,6 +58,12 @@ FROM ghcr.io/open-webui/open-webui:v0.12.5
 COPY --from=frontend /app/build /app/build
 
 COPY backend/open_webui/main.py /app/backend/open_webui/main.py
+COPY backend/open_webui/socket/main.py /app/backend/open_webui/socket/main.py
+COPY backend/open_webui/utils/socket_sessions.py /app/backend/open_webui/utils/socket_sessions.py
+COPY backend/open_webui/utils/mcp/client.py /app/backend/open_webui/utils/mcp/client.py
+COPY backend/open_webui/utils/tool_calling.py /app/backend/open_webui/utils/tool_calling.py
+COPY backend/open_webui/utils/tool_payloads.py /app/backend/open_webui/utils/tool_payloads.py
+COPY backend/open_webui/utils/tool_retry.py /app/backend/open_webui/utils/tool_retry.py
 COPY backend/open_webui/utils/rest_tool_loop.py /app/backend/open_webui/utils/rest_tool_loop.py
 COPY backend/open_webui/utils/rest_tool_helpers.py /app/backend/open_webui/utils/rest_tool_helpers.py
 COPY backend/open_webui/utils/builtin_scope.py /app/backend/open_webui/utils/builtin_scope.py
@@ -77,6 +87,12 @@ COPY backend/open_webui/tools/builtin.py /app/backend/open_webui/tools/builtin.p
 # recompiles them instead of importing a stale .pyc that predates the patch.
 RUN rm -f \
       /app/backend/open_webui/__pycache__/main.*.pyc \
+      /app/backend/open_webui/socket/__pycache__/main.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/socket_sessions.*.pyc \
+      /app/backend/open_webui/utils/mcp/__pycache__/client.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/tool_calling.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/tool_payloads.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/tool_retry.*.pyc \
       /app/backend/open_webui/utils/__pycache__/rest_tool_loop.*.pyc \
       /app/backend/open_webui/utils/__pycache__/rest_tool_helpers.*.pyc \
       /app/backend/open_webui/utils/__pycache__/builtin_scope.*.pyc \
