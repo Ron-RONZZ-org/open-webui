@@ -31,6 +31,9 @@
 #      reconnect lazily after a transport drop; repeated failed tool calls are
 #      guarded; long tool arguments can be saved once and referenced with
 #      `@payload:<id>`; `retry_tool_call` re-runs any earlier call.
+#   N. a model stream interrupted by a transient upstream transport error
+#      (connection reset / incomplete chunked body) is retried with exponential
+#      backoff while no output has been streamed yet.
 #
 # D, E and K live in the Svelte frontend, so the image builds the frontend from
 # this source tree as well as overlaying the patched backend modules.
@@ -64,6 +67,7 @@ COPY backend/open_webui/utils/mcp/client.py /app/backend/open_webui/utils/mcp/cl
 COPY backend/open_webui/utils/tool_calling.py /app/backend/open_webui/utils/tool_calling.py
 COPY backend/open_webui/utils/tool_payloads.py /app/backend/open_webui/utils/tool_payloads.py
 COPY backend/open_webui/utils/tool_retry.py /app/backend/open_webui/utils/tool_retry.py
+COPY backend/open_webui/utils/stream_retry.py /app/backend/open_webui/utils/stream_retry.py
 COPY backend/open_webui/utils/rest_tool_loop.py /app/backend/open_webui/utils/rest_tool_loop.py
 COPY backend/open_webui/utils/rest_tool_helpers.py /app/backend/open_webui/utils/rest_tool_helpers.py
 COPY backend/open_webui/utils/builtin_scope.py /app/backend/open_webui/utils/builtin_scope.py
@@ -93,6 +97,7 @@ RUN rm -f \
       /app/backend/open_webui/utils/__pycache__/tool_calling.*.pyc \
       /app/backend/open_webui/utils/__pycache__/tool_payloads.*.pyc \
       /app/backend/open_webui/utils/__pycache__/tool_retry.*.pyc \
+      /app/backend/open_webui/utils/__pycache__/stream_retry.*.pyc \
       /app/backend/open_webui/utils/__pycache__/rest_tool_loop.*.pyc \
       /app/backend/open_webui/utils/__pycache__/rest_tool_helpers.*.pyc \
       /app/backend/open_webui/utils/__pycache__/builtin_scope.*.pyc \
