@@ -7,6 +7,11 @@ name: ronzz artifact-pipeline
 on:
   push:
     branches: [ronzz/artifact-pipeline]
+    # Docs-only merges do not rebuild or publish the image.
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - 'docs/**'
   pull_request:
     branches: [ronzz/artifact-pipeline]
   workflow_dispatch:
@@ -19,7 +24,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Docs-only PRs skip the test jobs (a skipped job reports success for
+  # required checks); code PRs run the full gate once.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: detect
+        name: Detect code changes
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" \
+            | grep -qvE '\.md$|^LICENSE|^docs/'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   lint:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.code == 'true'
     name: Ruff (backend)
     runs-on: ubuntu-latest
     steps:
@@ -36,6 +69,8 @@ jobs:
         run: ruff check --select=F --ignore=F401,F403,F405,F541,F811,F841 --output-format=github .
 
   frontend-unit:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.code == 'true'
     name: Frontend unit tests
     runs-on: ubuntu-latest
     steps:
@@ -54,6 +89,8 @@ jobs:
         run: npm run test:frontend
 
   backend-unit:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.code == 'true'
     name: Backend unit tests
     runs-on: ubuntu-latest
     steps:
@@ -66,6 +103,8 @@ jobs:
         run: pytest backend/tests -q
 
   tools:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.code == 'true'
     name: Local tooling tests
     runs-on: ubuntu-latest
     steps:
@@ -78,6 +117,8 @@ jobs:
 
   regression:
     name: Regression (fast)
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.code == 'true'
     uses: Ron-RONZZ-org/open-webui-tests/.github/workflows/regression.yml@main
     with:
       open-webui-repository: Ron-RONZZ-org/open-webui
@@ -89,6 +130,7 @@ jobs:
 
   image:
     name: Derived image (arm64) + smoke
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
@@ -119,7 +161,7 @@ jobs:
 
   publish:
     name: Publish image
-    needs: [lint, backend-unit, regression, image, frontend-unit, tools]
+    needs: [image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/ronzz/artifact-pipeline'
     runs-on: ubuntu-24.04-arm
     permissions:
